@@ -231,6 +231,21 @@ template <typename F> int wrap(F func) {
 	}
 }
 
+// Closes and erases the object, then resets its callbacks, which waits for one that is still
+// running (see rtc.h). Erases and resets even if closing throws, then rethrows.
+template <typename T, typename Erase> void deleteObject(const shared_ptr<T> &obj, Erase erase) {
+	std::exception_ptr error;
+	try {
+		obj->close();
+	} catch (...) {
+		error = std::current_exception();
+	}
+	erase();
+	obj->resetCallbacks();
+	if (error)
+		std::rethrow_exception(error);
+}
+
 #if RTC_ENABLE_MEDIA
 
 string lowercased(string str) {
@@ -461,18 +476,7 @@ int rtcClosePeerConnection(int pc) {
 
 int rtcDeletePeerConnection(int pc) {
 	return wrap([pc] {
-		auto peerConnection = getPeerConnection(pc);
-		std::exception_ptr error;
-		try {
-			peerConnection->close();
-		} catch (...) {
-			error = std::current_exception();
-		}
-		// Even if closing failed: waits for a callback that is still running, see rtc.h
-		erasePeerConnection(pc);
-		peerConnection->resetCallbacks();
-		if (error)
-			std::rethrow_exception(error);
+		deleteObject(getPeerConnection(pc), [pc] { erasePeerConnection(pc); });
 		return RTC_ERR_SUCCESS;
 	});
 }
@@ -854,18 +858,7 @@ int rtcClose(int id) {
 
 int rtcDelete(int id) {
 	return wrap([id] {
-		auto channel = getChannel(id);
-		std::exception_ptr error;
-		try {
-			channel->close();
-		} catch (...) {
-			error = std::current_exception();
-		}
-		// Even if closing failed: waits for a callback that is still running, see rtc.h
-		eraseChannel(id);
-		channel->resetCallbacks();
-		if (error)
-			std::rethrow_exception(error);
+		deleteObject(getChannel(id), [id] { eraseChannel(id); });
 		return RTC_ERR_SUCCESS;
 	});
 }
@@ -1018,18 +1011,7 @@ int rtcCreateDataChannelEx(int pc, const char *label, const rtcDataChannelInit *
 
 int rtcDeleteDataChannel(int dc) {
 	return wrap([dc] {
-		auto dataChannel = getDataChannel(dc);
-		std::exception_ptr error;
-		try {
-			dataChannel->close();
-		} catch (...) {
-			error = std::current_exception();
-		}
-		// Even if closing failed: waits for a callback that is still running, see rtc.h
-		eraseDataChannel(dc);
-		dataChannel->resetCallbacks();
-		if (error)
-			std::rethrow_exception(error);
+		deleteObject(getDataChannel(dc), [dc] { eraseDataChannel(dc); });
 		return RTC_ERR_SUCCESS;
 	});
 }
