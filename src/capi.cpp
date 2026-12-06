@@ -462,8 +462,17 @@ int rtcClosePeerConnection(int pc) {
 int rtcDeletePeerConnection(int pc) {
 	return wrap([pc] {
 		auto peerConnection = getPeerConnection(pc);
-		peerConnection->close();
+		std::exception_ptr error;
+		try {
+			peerConnection->close();
+		} catch (...) {
+			error = std::current_exception();
+		}
+		// Even if closing failed: waits for a callback that is still running, see rtc.h
 		erasePeerConnection(pc);
+		peerConnection->resetCallbacks();
+		if (error)
+			std::rethrow_exception(error);
 		return RTC_ERR_SUCCESS;
 	});
 }
@@ -846,8 +855,17 @@ int rtcClose(int id) {
 int rtcDelete(int id) {
 	return wrap([id] {
 		auto channel = getChannel(id);
-		channel->close();
+		std::exception_ptr error;
+		try {
+			channel->close();
+		} catch (...) {
+			error = std::current_exception();
+		}
+		// Even if closing failed: waits for a callback that is still running, see rtc.h
 		eraseChannel(id);
+		channel->resetCallbacks();
+		if (error)
+			std::rethrow_exception(error);
 		return RTC_ERR_SUCCESS;
 	});
 }
@@ -1001,8 +1019,17 @@ int rtcCreateDataChannelEx(int pc, const char *label, const rtcDataChannelInit *
 int rtcDeleteDataChannel(int dc) {
 	return wrap([dc] {
 		auto dataChannel = getDataChannel(dc);
-		dataChannel->close();
+		std::exception_ptr error;
+		try {
+			dataChannel->close();
+		} catch (...) {
+			error = std::current_exception();
+		}
+		// Even if closing failed: waits for a callback that is still running, see rtc.h
 		eraseDataChannel(dc);
+		dataChannel->resetCallbacks();
+		if (error)
+			std::rethrow_exception(error);
 		return RTC_ERR_SUCCESS;
 	});
 }

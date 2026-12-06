@@ -188,6 +188,11 @@ typedef void(RTC_API *rtcFrameCallbackFunc)(int tr, const char *data, int size,
 RTC_C_EXPORT void rtcInitLogger(rtcLogLevel level, rtcLogCallbackFunc cb);
 
 // User pointer
+// rtcDeletePeerConnection(), rtcDeleteDataChannel() and rtcDelete() wait for a callback of the
+// deleted object that is still running on another thread, and no callback for it starts
+// afterwards. Once they return, the user pointer is no longer used, so it can point to memory the
+// caller frees then. Calling one of them from a callback of the same object does not wait for that
+// callback.
 RTC_C_EXPORT void rtcSetUserPointer(int id, void *ptr);
 RTC_C_EXPORT void *rtcGetUserPointer(int i);
 
