@@ -1389,8 +1389,9 @@ bool PeerConnection::changeState(State newState) {
 	PLOG_INFO << "Changed state to " << s.str();
 
 	if (newState == State::Closed) {
-		auto callback = std::move(stateChangeCallback); // steal the callback
-		callback(State::Closed);                        // call it synchronously
+		// Call it synchronously under its lock, so that resetCallbacks() waits for it, then release it
+		stateChangeCallback(State::Closed);
+		stateChangeCallback = nullptr;
 	} else {
 		mProcessor.enqueue(&PeerConnection::trigger<State>, shared_from_this(),
 		                   &stateChangeCallback, newState);
@@ -1408,8 +1409,9 @@ bool PeerConnection::changeIceState(IceState newState) {
 	PLOG_INFO << "Changed ICE state to " << s.str();
 
 	if (newState == IceState::Closed) {
-		auto callback = std::move(iceStateChangeCallback); // steal the callback
-		callback(IceState::Closed);                        // call it synchronously
+		// Call it synchronously under its lock, so that resetCallbacks() waits for it, then release it
+		iceStateChangeCallback(IceState::Closed);
+		iceStateChangeCallback = nullptr;
 	} else {
 		mProcessor.enqueue(&PeerConnection::trigger<IceState>, shared_from_this(),
 		                   &iceStateChangeCallback, newState);
