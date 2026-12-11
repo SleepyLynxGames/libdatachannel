@@ -47,6 +47,7 @@ TestResult test_rtcp_app_send();
 TestResult test_rtcp_app_multiple_in_compound();
 TestResult test_rtcp_app_integration();
 TestResult test_capi_connectivity();
+TestResult test_capi_delete_during_close();
 TestResult test_capi_track();
 TestResult test_websocket();
 TestResult test_websocketserver();
@@ -125,6 +126,7 @@ static const vector<Test> tests = {
     Test("Cleanup", test_cleanup),
     // C API tests
     Test("WebRTC C API connectivity", test_capi_connectivity),
+    Test("WebRTC C API delete during remote close", test_capi_delete_during_close),
 #if RTC_ENABLE_MEDIA
     Test("WebRTC C API track", test_capi_track),
 #endif
