@@ -127,23 +127,40 @@ void eraseTrack(int tr) {
 }
 
 size_t eraseAll() {
-	std::lock_guard lock(mutex);
-	size_t count = dataChannelMap.size() + trackMap.size() + peerConnectionMap.size();
-	dataChannelMap.clear();
-	trackMap.clear();
-	peerConnectionMap.clear();
+	// Take the objects out under the lock, but destroy them after releasing it: a destructor can
+	// call a callback (like a Closed state callback), whose C API wrapper takes the lock again.
+	// The user pointers are erased first, so those callbacks are skipped.
+	std::unique_lock lock(mutex);
+	auto dataChannels = std::exchange(dataChannelMap, {});
+	auto tracks = std::exchange(trackMap, {});
+	auto peerConnections = std::exchange(peerConnectionMap, {});
+	size_t count = dataChannels.size() + tracks.size() + peerConnections.size();
 #if RTC_ENABLE_MEDIA
-	count += rtcpSrReporterMap.size() + rtpConfigMap.size() + rtcpReceivingSessionMap.size();
-	rtcpSrReporterMap.clear();
-	rtpConfigMap.clear();
-	rtcpReceivingSessionMap.clear();
+	auto rtcpSrReporters = std::exchange(rtcpSrReporterMap, {});
+	auto rtpConfigs = std::exchange(rtpConfigMap, {});
+	auto rtcpReceivingSessions = std::exchange(rtcpReceivingSessionMap, {});
+	count += rtcpSrReporters.size() + rtpConfigs.size() + rtcpReceivingSessions.size();
 #endif
 #if RTC_ENABLE_WEBSOCKET
-	count += webSocketMap.size() + webSocketServerMap.size();
-	webSocketMap.clear();
-	webSocketServerMap.clear();
+	auto webSockets = std::exchange(webSocketMap, {});
+	auto webSocketServers = std::exchange(webSocketServerMap, {});
+	count += webSockets.size() + webSocketServers.size();
 #endif
 	userPointerMap.clear();
+	lock.unlock();
+
+	dataChannels.clear();
+	tracks.clear();
+	peerConnections.clear();
+#if RTC_ENABLE_MEDIA
+	rtcpSrReporters.clear();
+	rtpConfigs.clear();
+	rtcpReceivingSessions.clear();
+#endif
+#if RTC_ENABLE_WEBSOCKET
+	webSockets.clear();
+	webSocketServers.clear();
+#endif
 	return count;
 }
 
