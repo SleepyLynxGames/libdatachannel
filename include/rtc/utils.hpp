@@ -84,6 +84,19 @@ public:
 		return call(std::move(args)...);
 	}
 
+	// Removes the callback, then calls it while still holding the lock, so it runs at most once and
+	// a concurrent reset waits for it. The callback may set or reset this one meanwhile. Not for
+	// synchronized_stored_callback: it bypasses set() and call(), so nothing is stored or replayed.
+	bool callAndReset(Args... args) {
+		std::lock_guard lock(mutex);
+		auto func = std::exchange(callback, nullptr);
+		if (!func)
+			return false;
+
+		func(std::move(args)...);
+		return true;
+	}
+
 	operator bool() const {
 		std::lock_guard lock(mutex);
 		return callback ? true : false;
