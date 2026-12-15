@@ -76,6 +76,21 @@ shared_ptr<Track> getTrack(int id) {
 		throw std::invalid_argument("Track ID does not exist");
 }
 
+// Adds an object that the object parent created and returns its ID. Returns nullopt without adding
+// it if parent is no longer in the maps (deleted, or taken out by rtcCleanup()): nothing would ever
+// erase it. Checking and adding in one step under the lock means parent can't go in between.
+template <typename T>
+optional<int> emplaceChild(std::unordered_map<int, shared_ptr<T>> &map, int parent,
+                           const shared_ptr<T> &ptr) {
+	std::lock_guard lock(mutex);
+	if (userPointerMap.find(parent) == userPointerMap.end())
+		return nullopt;
+	int id = ++lastId;
+	map.emplace(id, ptr);
+	userPointerMap.emplace(id, nullptr);
+	return id;
+}
+
 int emplacePeerConnection(shared_ptr<PeerConnection> ptr) {
 	std::lock_guard lock(mutex);
 	int pc = ++lastId;
@@ -587,10 +602,12 @@ int rtcSetDataChannelCallback(int pc, rtcDataChannelCallbackFunc cb) {
 		auto peerConnection = getPeerConnection(pc);
 		if (cb)
 			peerConnection->onDataChannel([pc, cb](shared_ptr<DataChannel> dataChannel) {
-				int dc = emplaceDataChannel(dataChannel);
+				auto dc = emplaceChild(dataChannelMap, pc, dataChannel);
+				if (!dc)
+					return; // pc is gone
 				if (auto ptr = getUserPointer(pc)) {
-					rtcSetUserPointer(dc, *ptr);
-					cb(pc, dc, *ptr);
+					rtcSetUserPointer(*dc, *ptr);
+					cb(pc, *dc, *ptr);
 				}
 			});
 		else
@@ -604,10 +621,12 @@ int rtcSetTrackCallback(int pc, rtcTrackCallbackFunc cb) {
 		auto peerConnection = getPeerConnection(pc);
 		if (cb)
 			peerConnection->onTrack([pc, cb](shared_ptr<Track> track) {
-				int tr = emplaceTrack(track);
+				auto tr = emplaceChild(trackMap, pc, track);
+				if (!tr)
+					return; // pc is gone
 				if (auto ptr = getUserPointer(pc)) {
-					rtcSetUserPointer(tr, *ptr);
-					cb(pc, tr, *ptr);
+					rtcSetUserPointer(*tr, *ptr);
+					cb(pc, *tr, *ptr);
 				}
 			});
 		else
@@ -1915,10 +1934,12 @@ int rtcCreateWebSocketServer(const rtcWsServerConfiguration *config,
 		int wsserver = emplaceWebSocketServer(webSocketServer);
 
 		webSocketServer->onClient([wsserver, cb](shared_ptr<WebSocket> webSocket) {
-			int ws = emplaceWebSocket(webSocket);
+			auto ws = emplaceChild(webSocketMap, wsserver, webSocket);
+			if (!ws)
+				return; // wsserver is gone
 			if (auto ptr = getUserPointer(wsserver)) {
 				rtcSetUserPointer(wsserver, *ptr);
-				cb(wsserver, ws, *ptr);
+				cb(wsserver, *ws, *ptr);
 			}
 		});
 
