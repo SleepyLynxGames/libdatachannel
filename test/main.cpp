@@ -49,6 +49,7 @@ TestResult test_rtcp_app_integration();
 TestResult test_capi_connectivity();
 TestResult test_capi_delete_during_close();
 TestResult test_capi_cleanup_with_live_peer();
+TestResult test_capi_cleanup_with_incoming_channel();
 TestResult test_capi_track();
 TestResult test_websocket();
 TestResult test_websocketserver();
@@ -127,6 +128,8 @@ static const vector<Test> tests = {
     Test("Cleanup", test_cleanup),
     // C API tests
     Test("WebRTC C API cleanup with a live PeerConnection", test_capi_cleanup_with_live_peer),
+    Test("WebRTC C API cleanup with an incoming DataChannel",
+         test_capi_cleanup_with_incoming_channel),
     Test("WebRTC C API connectivity", test_capi_connectivity),
     Test("WebRTC C API delete during remote close", test_capi_delete_during_close),
 #if RTC_ENABLE_MEDIA
