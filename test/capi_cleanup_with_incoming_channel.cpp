@@ -165,9 +165,9 @@ TestResult test_capi_cleanup_with_incoming_channel() {
 	}).detach();
 
 	if (future.wait_for(30s) == std::future_status::timeout) {
-		// The thread is stuck holding the C API lock, so no later test could run
+		// rtcCleanup() is stuck destroying objects, so later tests can't rely on a clean state
 		std::cerr << "Test 'WebRTC C API cleanup with an incoming DataChannel' failed: "
-		             "rtcCleanup() deadlocked"
+		             "rtcCleanup() is stuck"
 		          << std::endl;
 		std::_Exit(EXIT_FAILURE);
 	}

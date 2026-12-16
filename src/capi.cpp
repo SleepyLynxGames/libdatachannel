@@ -76,19 +76,26 @@ shared_ptr<Track> getTrack(int id) {
 		throw std::invalid_argument("Track ID does not exist");
 }
 
-// Adds an object that the object parent created and returns its ID. Returns nullopt without adding
-// it if parent is no longer in the maps (deleted, or taken out by rtcCleanup()): nothing would ever
-// erase it. Checking and adding in one step under the lock means parent can't go in between.
-template <typename T>
-optional<int> emplaceChild(std::unordered_map<int, shared_ptr<T>> &map, int parent,
-                           const shared_ptr<T> &ptr) {
+// Adds an object that the object parent created, gives it parent's user pointer and returns its ID
+// and that pointer. Returns nullopt without adding it if parent is no longer in parentMap (deleted,
+// or taken out by rtcCleanup()): nothing would ever erase it. Doing all of it in one step under the
+// lock means parent can't go in between, and the caller needs no later lookup that could find
+// parent gone after the child was added. parentMap rather than userPointerMap is checked because a
+// late setUserPointer() can re-create an erased parent's user pointer entry.
+template <typename T, typename P>
+optional<std::pair<int, void *>>
+emplaceChild(std::unordered_map<int, shared_ptr<T>> &map,
+             const std::unordered_map<int, shared_ptr<P>> &parentMap, int parent,
+             const shared_ptr<T> &ptr) {
 	std::lock_guard lock(mutex);
-	if (userPointerMap.find(parent) == userPointerMap.end())
+	if (parentMap.find(parent) == parentMap.end())
 		return nullopt;
+	auto it = userPointerMap.find(parent);
+	void *userPtr = it != userPointerMap.end() ? it->second : nullptr;
 	int id = ++lastId;
 	map.emplace(id, ptr);
-	userPointerMap.emplace(id, nullptr);
-	return id;
+	userPointerMap.emplace(id, userPtr);
+	return std::make_pair(id, userPtr);
 }
 
 int emplacePeerConnection(shared_ptr<PeerConnection> ptr) {
@@ -602,13 +609,11 @@ int rtcSetDataChannelCallback(int pc, rtcDataChannelCallbackFunc cb) {
 		auto peerConnection = getPeerConnection(pc);
 		if (cb)
 			peerConnection->onDataChannel([pc, cb](shared_ptr<DataChannel> dataChannel) {
-				auto dc = emplaceChild(dataChannelMap, pc, dataChannel);
-				if (!dc)
+				auto child = emplaceChild(dataChannelMap, peerConnectionMap, pc, dataChannel);
+				if (!child)
 					return; // pc is gone
-				if (auto ptr = getUserPointer(pc)) {
-					rtcSetUserPointer(*dc, *ptr);
-					cb(pc, *dc, *ptr);
-				}
+				auto [dc, ptr] = *child;
+				cb(pc, dc, ptr);
 			});
 		else
 			peerConnection->onDataChannel(nullptr);
@@ -621,13 +626,11 @@ int rtcSetTrackCallback(int pc, rtcTrackCallbackFunc cb) {
 		auto peerConnection = getPeerConnection(pc);
 		if (cb)
 			peerConnection->onTrack([pc, cb](shared_ptr<Track> track) {
-				auto tr = emplaceChild(trackMap, pc, track);
-				if (!tr)
+				auto child = emplaceChild(trackMap, peerConnectionMap, pc, track);
+				if (!child)
 					return; // pc is gone
-				if (auto ptr = getUserPointer(pc)) {
-					rtcSetUserPointer(*tr, *ptr);
-					cb(pc, *tr, *ptr);
-				}
+				auto [tr, ptr] = *child;
+				cb(pc, tr, ptr);
 			});
 		else
 			peerConnection->onTrack(nullptr);
@@ -1934,13 +1937,11 @@ int rtcCreateWebSocketServer(const rtcWsServerConfiguration *config,
 		int wsserver = emplaceWebSocketServer(webSocketServer);
 
 		webSocketServer->onClient([wsserver, cb](shared_ptr<WebSocket> webSocket) {
-			auto ws = emplaceChild(webSocketMap, wsserver, webSocket);
-			if (!ws)
+			auto child = emplaceChild(webSocketMap, webSocketServerMap, wsserver, webSocket);
+			if (!child)
 				return; // wsserver is gone
-			if (auto ptr = getUserPointer(wsserver)) {
-				rtcSetUserPointer(wsserver, *ptr);
-				cb(wsserver, *ws, *ptr);
-			}
+			auto [ws, ptr] = *child;
+			cb(wsserver, ws, ptr);
 		});
 
 		return wsserver;
