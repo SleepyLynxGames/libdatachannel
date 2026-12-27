@@ -115,6 +115,8 @@ void SctpTransport::Init() {
 		throw std::runtime_error("Could not set the allocator of usrsctp, errno=" +
 		                         std::to_string(errno));
 
+	Instances = new InstancesSet; // from here on, Cleanup() finishes usrsctp
+
 	usrsctp_init(0, SctpTransport::WriteCallback, SctpTransport::DebugCallback);
 	usrsctp_sysctl_set_sctp_pr_enable(1);  // Enable Partial Reliability Extension (RFC 3758)
 	usrsctp_sysctl_set_sctp_ecn_enable(0); // Disable Explicit Congestion Notification
@@ -124,8 +126,6 @@ void SctpTransport::Init() {
 #ifdef SCTP_DEBUG
 	usrsctp_sysctl_set_sctp_debug_on(SCTP_DEBUG_ALL);
 #endif
-
-	Instances = new InstancesSet;
 }
 
 void SctpTransport::SetSettings(const SctpSettings &s) {

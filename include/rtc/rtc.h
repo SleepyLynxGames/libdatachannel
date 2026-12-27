@@ -601,8 +601,8 @@ typedef void (*rtcFreeFunc)(void *ptr);
 // Fails if the library is initialized: call it first, or after rtcCleanup() returned.
 // It applies to usrsctp if its version supports it, and to the library itself if it was built with
 // the CMake option REPLACE_OPERATOR_NEW. Otherwise, the library uses operator new.
-// The functions must be thread-safe and must not call the library. mallocFunc returns memory aligned
-// like malloc(), or null on failure.
+// The functions must be thread-safe and must not call the library, nor use operator new and delete
+// with REPLACE_OPERATOR_NEW. mallocFunc returns memory aligned like malloc(), or null on failure.
 RTC_C_EXPORT int rtcSetAllocators(rtcMallocFunc mallocFunc, rtcFreeFunc freeFunc);
 
 // Optional global preload and cleanup

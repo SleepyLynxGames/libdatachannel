@@ -43,6 +43,7 @@ private:
 	~Init();
 
 	void doInit();
+	void startServices();
 	void doCleanup();
 
 	std::optional<shared_ptr<void>> mGlobal;

@@ -1608,7 +1608,7 @@ Passing `NULL` for both restores the defaults.
 
 Return value: `RTC_ERR_SUCCESS` or a negative error code (`RTC_ERR_INVALID` if only one function is given, `RTC_ERR_FAILURE` if the library is initialized)
 
-The functions are called from several threads, so they must be thread-safe. They must not call the library.
+The functions are called from several threads, so they must be thread-safe. They must not call the library. If it was built with `REPLACE_OPERATOR_NEW`, they must not use `operator new` or `operator delete` either, as these call them.
 
 Memory is always freed with the function that matches the one it was allocated with. Some of it is freed only after `rtcCleanup` returned, or stays allocated until the process exits, so the functions must remain valid even after they were replaced.
 
