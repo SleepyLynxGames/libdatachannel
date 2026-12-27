@@ -116,10 +116,7 @@ void DataChannel::remoteClose() { close(); }
 
 optional<message_ptr> DataChannel::pop() { return mRecvQueue.pop(); }
 
-optional<message_variant> DataChannel::peek() {
-	auto next = mRecvQueue.peek();
-	return next ? std::make_optional(to_variant(**next)) : nullopt;
-}
+optional<message_ptr> DataChannel::front() { return mRecvQueue.peek(); }
 
 size_t DataChannel::availableAmount() const { return mRecvQueue.amount(); }
 

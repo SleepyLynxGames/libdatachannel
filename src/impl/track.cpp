@@ -78,12 +78,7 @@ void Track::close() {
 
 optional<message_ptr> Track::pop() { return mRecvQueue.pop(); }
 
-optional<message_variant> Track::peek() {
-	if (auto next = mRecvQueue.peek()) {
-		return to_variant(**next);
-	}
-	return nullopt;
-}
+optional<message_ptr> Track::front() { return mRecvQueue.peek(); }
 
 size_t Track::availableAmount() const { return mRecvQueue.amount(); }
 

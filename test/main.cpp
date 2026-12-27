@@ -65,6 +65,7 @@ TestResult test_init_after_failure();
 TestResult test_capi_allocators();
 TestResult test_capi_backlog_memory();
 TestResult test_capi_steady_traffic_allocations();
+TestResult test_capi_polling_allocations();
 TestResult test_capi_connectivity();
 TestResult test_capi_delete_during_close();
 TestResult test_capi_cleanup_with_live_peer();
@@ -165,6 +166,7 @@ static const vector<Test> tests = {
     Test("C API allocators", test_capi_allocators),
     Test("C API backlog memory", test_capi_backlog_memory),
     Test("C API steady traffic allocations", test_capi_steady_traffic_allocations),
+    Test("C API polling allocations", test_capi_polling_allocations),
     Test("WebRTC C API cleanup with a live PeerConnection", test_capi_cleanup_with_live_peer),
     Test("WebRTC C API cleanup with an incoming DataChannel",
          test_capi_cleanup_with_incoming_channel),

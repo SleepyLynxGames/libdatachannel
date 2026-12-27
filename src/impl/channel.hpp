@@ -20,8 +20,11 @@ namespace rtc::impl {
 
 struct Channel {
 	virtual optional<message_ptr> pop() = 0;
+	virtual optional<message_ptr> front() = 0; // the message pop() would return
 	optional<message_variant> receive();
-	virtual optional<message_variant> peek() = 0;
+	optional<message_variant> peek();
+	bool receiveData(const std::function<bool(const byte *data, size_t size)> &binaryCallback,
+	                 const std::function<bool(const char *data, size_t size)> &stringCallback);
 	virtual size_t availableAmount() const = 0;
 
 	virtual void triggerOpen();
@@ -48,7 +51,8 @@ struct Channel {
 protected:
 	std::atomic<bool> mOpenTriggered = false;
 
-	// Held across receive + callback so delivery order equals queue order
+	// Held across receive + callback so delivery order equals queue order, and so that receiveData()
+	// removes the message it passed
 	std::recursive_mutex mFlushMutex;
 };
 

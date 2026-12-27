@@ -143,10 +143,11 @@ void check(bool condition, const char *what) { // must not allocate
 		throw runtime_error(what);
 }
 
-// Two peer connections of the C API with a data channel between them
+// Two peer connections of the C API with a data channel between them. Messages are received with
+// callbacks, or with rtcReceiveMessage() when polling.
 class Link {
 public:
-	Link() {
+	Link(bool polling = false) : mPolling(polling) {
 		rtcConfiguration config = {};
 		config.disableAutoNegotiation = true;
 		for (int i = 0; i < 2; ++i) {
@@ -214,6 +215,9 @@ public:
 
 	// Waits until all the expected messages arrived intact and in order
 	void wait() {
+		if (mPolling)
+			poll();
+
 		unique_lock lock(mMutex);
 		check(mCondition.wait_for(lock, 20s,
 		                          [&]() {
@@ -274,10 +278,49 @@ private:
 
 	void open(Peer &peer, int dc) {
 		rtcSetUserPointer(dc, &peer);
-		listen(dc);
+		if (!mPolling)
+			listen(dc);
+
 		unique_lock lock(mMutex);
 		peer.dc = dc;
 		mCondition.notify_all();
+	}
+
+	// Receives until all the expected messages arrived
+	void poll() {
+		const auto deadline = chrono::steady_clock::now() + 20s;
+		while (!mBroken && any_of(begin(mPeers), end(mPeers),
+		                          [](auto &p) { return p.received < p.expected.size(); })) {
+			check(chrono::steady_clock::now() < deadline, "Messages did not arrive");
+			bool idle = true;
+			for (auto &peer : mPeers)
+				while (receiveNext(peer))
+					idle = false;
+
+			if (idle)
+				this_thread::sleep_for(50us);
+		}
+	}
+
+	bool receiveNext(Peer &peer) {
+		static char buffer[MaxSize + 1];
+		// Neither asking for the size nor a too small buffer removes the message
+		int expected = 0;
+		int ret = rtcReceiveMessage(peer.dc, 0, &expected);
+		if (ret == RTC_ERR_NOT_AVAIL)
+			return false;
+
+		check(ret == RTC_ERR_SUCCESS, "Failed to get the size of a message");
+		if (expected != 0) {
+			int size = abs(expected) - 1;
+			check(rtcReceiveMessage(peer.dc, buffer, &size) == RTC_ERR_TOO_SMALL,
+			      "Received a message in a too small buffer");
+			check(size == expected, "Wrong size for a too small buffer");
+		}
+		int size = abs(expected);
+		check(rtcReceiveMessage(peer.dc, buffer, &size) == RTC_ERR_SUCCESS, "Failed to receive");
+		receive(peer, buffer, size);
+		return true;
 	}
 
 	void receive(Peer &peer, const char *data, int size) {
@@ -299,6 +342,7 @@ private:
 		mCondition.notify_all();
 	}
 
+	const bool mPolling;
 	Peer mPeers[2];
 	bool mBroken = false;
 	mutex mMutex;
@@ -320,7 +364,7 @@ size_t countAllocations(Link &link, int from, int size, uint32_t count, uint32_t
 
 } // namespace
 
-TestResult test_capi_steady_traffic_allocations() {
+static TestResult testSteadyTraffic(bool polling) {
 	try {
 		rtcInitLogger(RTC_LOG_WARNING, nullptr);
 
@@ -328,7 +372,7 @@ TestResult test_capi_steady_traffic_allocations() {
 		AllocatorsGuard guard;
 #endif
 		size_t before = newCount;
-		Link link;
+		Link link(polling);
 		if (newCount == before) {
 			// A DLL doesn't use the operator new of the program
 			cout << "Allocations of the library can't be counted, skipping" << endl;
@@ -374,6 +418,10 @@ TestResult test_capi_steady_traffic_allocations() {
 		return TestResult(false, e.what());
 	}
 }
+
+TestResult test_capi_steady_traffic_allocations() { return testSteadyTraffic(false); }
+
+TestResult test_capi_polling_allocations() { return testSteadyTraffic(true); }
 
 // Small messages waiting in a queue must not each take the memory of a full packet
 TestResult test_capi_backlog_memory() {
