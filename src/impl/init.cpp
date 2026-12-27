@@ -170,6 +170,10 @@ void Init::doInit() try {
 	PLOG_ERROR << "Global initialization failed, resetting";
 	ThreadPool::Instance().join();
 	ThreadPool::Instance().clear();
+#if RTC_ENABLE_WEBSOCKET
+	PollService::Instance().join();
+#endif
+	SctpTransport::Cleanup();
 	MessagePool::Instance().stop();
 	mInitialized = false;
 	throw;

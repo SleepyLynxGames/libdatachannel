@@ -178,6 +178,9 @@ void SctpTransport::SetSettings(const SctpSettings &s) {
 }
 
 void SctpTransport::Cleanup() {
+	if (!Instances)
+		return; // not initialized
+
 	while (usrsctp_finish())
 		std::this_thread::sleep_for(100ms);
 

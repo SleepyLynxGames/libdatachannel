@@ -35,20 +35,48 @@
 using namespace std;
 using namespace chrono_literals;
 
+// The library doesn't reuse messages with these sanitizers
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_HWADDRESS__)
+#define NO_REUSE 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(hwaddress_sanitizer) ||                      \
+    __has_feature(memory_sanitizer)
+#define NO_REUSE 1
+#endif
+#endif
+#ifndef NO_REUSE
+#define NO_REUSE 0
+#endif
+
 static atomic<size_t> newCount = 0;
+static atomic<size_t> usedBytes = 0;
+
+// Precedes each block, and keeps its alignment
+static const size_t HeaderSize = 16;
 
 #if !RTC_REPLACE_OPERATOR_NEW
 
 void *operator new(size_t size) {
-	++newCount;
-	if (void *ptr = malloc(size > 0 ? size : 1))
-		return ptr;
+	void *memory = malloc(size + HeaderSize);
+	if (!memory)
+		throw bad_alloc();
 
-	throw bad_alloc();
+	++newCount;
+	usedBytes += size;
+	*static_cast<size_t *>(memory) = size;
+	return static_cast<char *>(memory) + HeaderSize;
 }
 
-void operator delete(void *ptr) noexcept { free(ptr); }
-void operator delete(void *ptr, size_t) noexcept { free(ptr); }
+void operator delete(void *ptr) noexcept {
+	if (!ptr)
+		return;
+
+	void *memory = static_cast<char *>(ptr) - HeaderSize;
+	usedBytes -= *static_cast<size_t *>(memory);
+	free(memory);
+}
+
+void operator delete(void *ptr, size_t) noexcept { operator delete(ptr); }
 
 #endif
 
@@ -58,29 +86,38 @@ atomic<size_t> mallocCount = 0;
 atomic<size_t> freeCount = 0;
 
 // Marks the memory, so that freeing it with the wrong function is detected
-const size_t MarkSize = 16;
+struct Header {
+	uint64_t mark;
+	size_t size;
+};
+static_assert(sizeof(Header) <= HeaderSize);
 const uint64_t Mark = 0x6c6f63617465644dull;
 
 void *countingMalloc(size_t size) {
-	void *memory = malloc(size + MarkSize);
+	void *memory = malloc(size + HeaderSize);
 	if (!memory)
 		return 0;
 
 #if RTC_REPLACE_OPERATOR_NEW
 	++newCount;
+	usedBytes += size;
 #endif
 	++mallocCount;
-	*static_cast<uint64_t *>(memory) = Mark;
-	return static_cast<char *>(memory) + MarkSize;
+	*static_cast<Header *>(memory) = {Mark, size};
+	return static_cast<char *>(memory) + HeaderSize;
 }
 
 void countingFree(void *ptr) {
-	void *memory = static_cast<char *>(ptr) - MarkSize;
-	if (*static_cast<uint64_t *>(memory) != Mark) {
+	void *memory = static_cast<char *>(ptr) - HeaderSize;
+	auto *header = static_cast<Header *>(memory);
+	if (header->mark != Mark) {
 		cerr << "Memory of another allocator was freed" << endl;
 		abort();
 	}
-	*static_cast<uint64_t *>(memory) = 0;
+#if RTC_REPLACE_OPERATOR_NEW
+	usedBytes -= header->size;
+#endif
+	header->mark = 0;
 	++freeCount;
 	free(memory);
 }
@@ -190,6 +227,19 @@ public:
 		}
 	}
 
+	// Leaves the messages for a peer in the queue of its channel until resume()
+	void pause(int at) { rtcSetMessageCallback(mPeers[at].dc, 0); }
+
+	void waitAvailable(int at, int amount) {
+		const auto deadline = chrono::steady_clock::now() + 20s;
+		while (rtcGetAvailableAmount(mPeers[at].dc) < amount) {
+			check(chrono::steady_clock::now() < deadline, "Messages did not arrive");
+			this_thread::sleep_for(1ms);
+		}
+	}
+
+	void resume(int at) { listen(mPeers[at].dc); }
+
 	static const int MaxSize = 100000;
 
 private:
@@ -213,12 +263,16 @@ private:
 			data[i] = char(1 + (seed * 31 + uint32_t(i)) % 255);
 	}
 
-	void open(Peer &peer, int dc) {
-		rtcSetUserPointer(dc, &peer);
+	static void listen(int dc) {
 		rtcSetMessageCallback(dc, [](int, const char *data, int size, void *ptr) {
 			auto *peer = static_cast<Peer *>(ptr);
 			peer->link->receive(*peer, data, size);
 		});
+	}
+
+	void open(Peer &peer, int dc) {
+		rtcSetUserPointer(dc, &peer);
+		listen(dc);
 		unique_lock lock(mMutex);
 		peer.dc = dc;
 		mCondition.notify_all();
@@ -301,7 +355,8 @@ TestResult test_capi_steady_traffic_allocations() {
 			for (uint32_t batch : {1, 16}) {
 				for (int from = 0; from < 2; ++from) {
 					countAllocations(link, from, size, 100, batch); // warm up
-					if (size_t allocations = countAllocations(link, from, size, count, batch))
+					const size_t allocations = countAllocations(link, from, size, count, batch);
+					if (allocations > 0 && !NO_REUSE)
 						errors << double(allocations) / count << " allocations per "
 						       << (size >= 0 ? "binary" : "string") << " message of " << abs(size)
 						       << " bytes from peer " << from + 1 << " in batches of " << batch
@@ -312,6 +367,46 @@ TestResult test_capi_steady_traffic_allocations() {
 		if (!errors.str().empty())
 			return TestResult(false, errors.str());
 
+		return TestResult(true);
+	} catch (const exception &e) {
+		return TestResult(false, e.what());
+	}
+}
+
+// Small messages waiting in a queue must not each take the memory of a full packet
+TestResult test_capi_backlog_memory() {
+	try {
+		rtcInitLogger(RTC_LOG_WARNING, nullptr);
+
+#if RTC_REPLACE_OPERATOR_NEW
+		AllocatorsGuard guard;
+#endif
+		size_t before = newCount;
+		Link link;
+		if (newCount == before) {
+			cout << "Allocations of the library can't be counted, skipping" << endl;
+			return TestResult(true);
+		}
+
+		const int size = 10;
+		const uint32_t count = 1000; // less than the queue takes
+		link.reserve(count);
+		link.pause(1);
+		const size_t usedBefore = usedBytes;
+		for (uint32_t i = 0; i < count; ++i) {
+			link.expect(1, i, size);
+			link.send(0, i, size);
+		}
+		link.waitAvailable(1, int(count) * size);
+		this_thread::sleep_for(200ms); // let the last acknowledgements pass
+		const size_t used = usedBytes;
+		const size_t bytes = used > usedBefore ? (used - usedBefore) / count : 0;
+		link.resume(1);
+		link.wait();
+
+		// Includes the memory kept for reuse, about 450 bytes per message here
+		cout << "Memory per waiting message: " << bytes << endl;
+		check(bytes < 1000, "Small messages in a backlog take too much memory");
 		return TestResult(true);
 	} catch (const exception &e) {
 		return TestResult(false, e.what());

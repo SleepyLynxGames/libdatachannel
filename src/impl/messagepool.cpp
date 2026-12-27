@@ -80,7 +80,7 @@ void MessagePool::stop() {
 		std::lock_guard lock(list.mutex);
 		while (auto *block = list.head) {
 			list.head = block->next;
-			delete block;
+			destroy(block);
 		}
 		list.count = 0;
 	}
@@ -93,7 +93,9 @@ message_ptr MessagePool::make(const byte *data, size_t size, Message::Type type,
 
 	auto *block = take();
 	if (!block)
-		block = new Block;
+		block = create();
+	if (!block)
+		return make_message(data, data + size, type, stream);
 
 	auto &message = block->message;
 	message.assign(data, data + size); // can't throw, the capacity is sufficient
@@ -131,27 +133,36 @@ MessagePool::Block *MessagePool::take() {
 	return nullptr;
 }
 
+MessagePool::Block *MessagePool::create() {
+	if (mBlocksCount.fetch_add(1) >= MaxBlocks) {
+		--mBlocksCount;
+		return nullptr;
+	}
+	try {
+		return new Block;
+	} catch (...) {
+		--mBlocksCount;
+		throw;
+	}
+}
+
+void MessagePool::destroy(Block *block) noexcept {
+	delete block;
+	--mBlocksCount;
+}
+
 void MessagePool::release(Block *block) noexcept {
 	if (block->isReusable()) {
-		const size_t index = ThreadIndex();
-		for (size_t i = 0; i < ListsCount; ++i) {
-			auto &list = mLists[(index + i) % ListsCount];
-			if (list.count >= MaxKept / ListsCount)
-				continue;
-
-			std::lock_guard lock(list.mutex);
-			if (!mStarted) // checked with the mutex locked, so stop() doesn't miss the block
-				break;
-
-			if (list.count < MaxKept / ListsCount) {
-				block->next = list.head;
-				list.head = block;
-				++list.count;
-				return;
-			}
+		auto &list = mLists[ThreadIndex()];
+		std::lock_guard lock(list.mutex);
+		if (mStarted) { // checked with the mutex locked, so stop() doesn't miss the block
+			block->next = list.head;
+			list.head = block;
+			++list.count;
+			return;
 		}
 	}
-	delete block;
+	destroy(block);
 }
 
 message_ptr make_pooled_message(const byte *data, size_t size, Message::Type type,

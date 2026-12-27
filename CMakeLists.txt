@@ -28,6 +28,12 @@ option(CAPI_STDCALL "Set calling convention of C API callbacks stdcall" OFF)
 option(SCTP_DEBUG "Enable SCTP debugging output to verbose log" OFF)
 option(RTC_UPDATE_VERSION_HEADER "Enable updating the version header" OFF)
 
+# A DLL has its own operators, but the C++ API passes objects which one side allocates and the other
+# frees
+if(WIN32 AND BUILD_SHARED_LIBS AND REPLACE_OPERATOR_NEW)
+	message(FATAL_ERROR "REPLACE_OPERATOR_NEW requires BUILD_SHARED_LIBS=OFF on Windows")
+endif()
+
 if(NOT NO_MEDIA AND NOT PREFER_SYSTEM_LIB)
 	# libsrtp2 v2.7.0 requires cmake >= v3.21.0
 	if(CMAKE_VERSION VERSION_LESS 3.21)
@@ -234,6 +240,7 @@ set(LIBDATACHANNEL_IMPL_HEADERS
 set(TESTS_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/test/main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test/allocations.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test/initialization.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test/certificate.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test/connectivity.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test/dtls.cpp

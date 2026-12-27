@@ -21,12 +21,15 @@ namespace rtc::impl {
 // Keeps released messages of up to MaxMessageSize bytes for reuse, each with its reference count and
 // the memory of its bytes, so steady traffic of small messages doesn't allocate.
 //
+// At most MaxBlocks messages, in use or kept, are from the pool. Each takes the memory of the largest
+// one, so further messages in a backlog are allocated with their own size instead.
+//
 // Messages may be released on any thread, and after the cleanup. They are only kept between start()
-// and stop(). Without a message to reuse, make() allocates one.
+// and stop().
 class MessagePool final {
 public:
 	static constexpr size_t MaxMessageSize = 1500; // fits a packet
-	static constexpr size_t MaxKept = 256;         // about 450 KB in total
+	static constexpr size_t MaxBlocks = 256;       // about 450 KB in total
 
 	static MessagePool &Instance();
 
@@ -58,10 +61,13 @@ private:
 
 	static size_t ThreadIndex();
 
-	Block *take(); // null if empty
+	Block *take();   // null if empty
+	Block *create(); // null if there are MaxBlocks
+	void destroy(Block *block) noexcept;
 	void release(Block *block) noexcept;
 
 	std::array<List, ListsCount> mLists;
+	std::atomic<size_t> mBlocksCount = 0; // in use or kept
 	std::atomic<bool> mStarted = false;
 };
 
