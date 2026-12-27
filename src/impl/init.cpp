@@ -124,10 +124,10 @@ void Init::setAllocators(Allocators allocators) {
 	impl::setAllocators(allocators);
 }
 
-void Init::doInit() try {
+void Init::doInit() {
 	// mMutex needs to be locked
 
-	if (std::exchange(mInitialized, true))
+	if (mInitialized)
 		return;
 
 	PLOG_DEBUG << "Global initialization";
@@ -138,6 +138,26 @@ void Init::doInit() try {
 		throw std::runtime_error("WSAStartup failed, error=" + std::to_string(WSAGetLastError()));
 #endif
 
+	try {
+		startServices();
+		mInitialized = true;
+	} catch (...) {
+		PLOG_ERROR << "Global initialization failed, resetting";
+		ThreadPool::Instance().join();
+		ThreadPool::Instance().clear();
+#if RTC_ENABLE_WEBSOCKET
+		PollService::Instance().join();
+#endif
+		SctpTransport::Cleanup();
+		MessagePool::Instance().stop();
+#ifdef _WIN32
+		WSACleanup();
+#endif
+		throw;
+	}
+}
+
+void Init::startServices() {
 	unsigned int count = mThreadPoolSize > 0 ? mThreadPoolSize : std::thread::hardware_concurrency();
 	count = std::max(count, MIN_THREADPOOL_SIZE);
 	PLOG_DEBUG << "Spawning " << count << " threads";
@@ -166,17 +186,6 @@ void Init::doInit() try {
 	DtlsSrtpTransport::Init();
 #endif
 	IceTransport::Init();
-} catch (...) {
-	PLOG_ERROR << "Global initialization failed, resetting";
-	ThreadPool::Instance().join();
-	ThreadPool::Instance().clear();
-#if RTC_ENABLE_WEBSOCKET
-	PollService::Instance().join();
-#endif
-	SctpTransport::Cleanup();
-	MessagePool::Instance().stop();
-	mInitialized = false;
-	throw;
 }
 
 void Init::doCleanup() {
