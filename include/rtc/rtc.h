@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef RTC_STATIC
@@ -591,6 +592,18 @@ typedef struct {
 
 // Note: SCTP settings apply to newly-created PeerConnections only
 RTC_C_EXPORT int rtcSetSctpSettings(const rtcSctpSettings *settings);
+
+// Same signatures as malloc() and free()
+typedef void *(*rtcMallocFunc)(size_t size);
+typedef void (*rtcFreeFunc)(void *ptr);
+
+// Replace malloc() and free() for the memory the library allocates. Null for both restores them.
+// Fails if the library is initialized: call it first, or after rtcCleanup() returned.
+// It applies to usrsctp, and to the library itself if it was built with the CMake option
+// REPLACE_OPERATOR_NEW. Otherwise, the library uses operator new.
+// The functions must be thread-safe and must not call the library, nor use operator new and delete
+// with REPLACE_OPERATOR_NEW. mallocFunc returns memory aligned like malloc(), or null on failure.
+RTC_C_EXPORT int rtcSetAllocators(rtcMallocFunc mallocFunc, rtcFreeFunc freeFunc);
 
 // Optional global preload and cleanup
 RTC_C_EXPORT bool rtcPreload(void);

@@ -10,12 +10,15 @@
 
 #include "impl/channel.hpp"
 #include "impl/internals.hpp"
+#include "impl/messagepool.hpp"
 
 namespace rtc {
 
 Channel::~Channel() { impl()->resetCallbacks(); }
 
 Channel::Channel(impl_ptr<impl::Channel> impl) : CheshireCat<impl::Channel>(std::move(impl)) {}
+
+bool Channel::sendString(const char *data, size_t size) { return send(string(data, size)); }
 
 size_t Channel::maxMessageSize() const { return 0; }
 
@@ -30,7 +33,13 @@ void Channel::onError(std::function<void(string error)> callback) {
 }
 
 void Channel::onMessage(std::function<void(message_variant data)> callback) {
-	impl()->messageCallback = callback;
+	if (callback)
+		impl()->messageCallback = [callback = std::move(callback)](message_ptr message) {
+			callback(impl::take_variant(std::move(message)));
+		};
+	else
+		impl()->messageCallback = nullptr;
+
 	impl()->flushPendingMessages();
 }
 
@@ -39,6 +48,21 @@ void Channel::onMessage(std::function<void(binary data)> binaryCallback,
 	onMessage([binaryCallback, stringCallback](variant<binary, string> data) {
 		std::visit(overloaded{binaryCallback, stringCallback}, std::move(data));
 	});
+}
+
+void Channel::onMessageData(std::function<void(const byte *data, size_t size)> binaryCallback,
+                            std::function<void(const char *data, size_t size)> stringCallback) {
+	impl()->messageCallback = [binaryCallback = std::move(binaryCallback),
+	                           stringCallback = std::move(stringCallback)](message_ptr message) {
+		if (message->type == Message::String) {
+			const size_t size = message->size();
+			message->push_back(byte(0)); // terminate the string
+			stringCallback(reinterpret_cast<const char *>(message->data()), size);
+		} else {
+			binaryCallback(message->data(), message->size());
+		}
+	};
+	impl()->flushPendingMessages();
 }
 
 void Channel::onBufferedAmountLow(std::function<void()> callback) {

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <mutex>
 #include <type_traits>
@@ -855,14 +856,14 @@ int rtcSetMessageCallback(int id, rtcMessageCallbackFunc cb) {
 	return wrap([&] {
 		auto channel = getChannel(id);
 		if (cb)
-			channel->onMessage(
-			    [id, cb](binary b) {
+			channel->onMessageData(
+			    [id, cb](const byte *data, size_t size) {
 				    if (auto ptr = getUserPointer(id))
-					    cb(id, reinterpret_cast<const char *>(b.data()), int(b.size()), *ptr);
+					    cb(id, reinterpret_cast<const char *>(data), int(size), *ptr);
 			    },
-			    [id, cb](string s) {
+			    [id, cb](const char *data, size_t size) {
 				    if (auto ptr = getUserPointer(id))
-					    cb(id, s.c_str(), -int(s.size() + 1), *ptr);
+					    cb(id, data, -int(size + 1), *ptr);
 			    });
 		else
 			channel->onMessage(nullptr);
@@ -878,10 +879,9 @@ int rtcSendMessage(int id, const char *data, int size) {
 			throw std::invalid_argument("Unexpected null pointer for data");
 
 		if (size >= 0) {
-			auto b = reinterpret_cast<const byte *>(data);
-			channel->send(binary(b, b + size));
+			channel->send(reinterpret_cast<const byte *>(data), size_t(size));
 		} else {
-			channel->send(string(data));
+			channel->sendString(data, std::strlen(data));
 		}
 		return RTC_ERR_SUCCESS;
 	});
@@ -1970,6 +1970,13 @@ int rtcGetWebSocketServerPort(int wsserver) {
 int rtcSetThreadPoolSize(unsigned int count) {
 	return wrap([&] {
 		SetThreadPoolSize(count);
+		return RTC_ERR_SUCCESS;
+	});
+}
+
+int rtcSetAllocators(rtcMallocFunc mallocFunc, rtcFreeFunc freeFunc) {
+	return wrap([&] {
+		rtc::SetAllocators(mallocFunc, freeFunc);
 		return RTC_ERR_SUCCESS;
 	});
 }

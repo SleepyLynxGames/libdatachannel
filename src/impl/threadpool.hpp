@@ -12,15 +12,14 @@
 #include "common.hpp"
 #include "init.hpp"
 #include "internals.hpp"
+#include "task.hpp"
 
 #include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
-#include <queue>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -48,6 +47,9 @@ public:
 	void run();
 	bool runOne();
 
+	// Runs the task without giving a future. It doesn't allocate if the task doesn't.
+	void post(Task task) noexcept;
+
 	template <class F, class... Args>
 	auto enqueue(F &&f, Args &&...args) noexcept -> invoke_future_t<F, Args...>;
 
@@ -63,19 +65,19 @@ private:
 	ThreadPool();
 	~ThreadPool();
 
-	std::function<void()> dequeue(); // returns null function if joining
+	Task dequeue(); // returns null task if joining
+	void push(clock::time_point time, Task task);
 
 	std::vector<std::thread> mWorkers;
 	std::atomic<int> mBusyWorkers = 0;
 	std::atomic<bool> mJoining = false;
 
-	struct Task {
+	struct ScheduledTask {
 		clock::time_point time;
-		std::function<void()> func;
-		bool operator>(const Task &other) const { return time > other.time; }
-		bool operator<(const Task &other) const { return time < other.time; }
+		Task task;
+		bool operator>(const ScheduledTask &other) const { return time > other.time; }
 	};
-	std::priority_queue<Task, std::deque<Task>, std::greater<Task>> mTasks;
+	std::vector<ScheduledTask> mTasks; // min-heap by time
 
 	std::condition_variable mTasksCondition, mWaitingCondition;
 	mutable std::mutex mMutex, mWorkersMutex;
@@ -95,10 +97,9 @@ auto ThreadPool::schedule(clock::duration delay, F &&f, Args &&...args) noexcept
 template <class F, class... Args>
 auto ThreadPool::schedule(clock::time_point time, F &&f, Args &&...args) noexcept
     -> invoke_future_t<F, Args...> {
-	std::unique_lock lock(mMutex);
 	using R = std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>;
 	auto bound = std::bind(std::forward<F>(f), std::forward<Args>(args)...);
-	auto task = std::make_shared<std::packaged_task<R()>>([bound = std::move(bound)]() mutable {
+	std::packaged_task<R()> task([bound = std::move(bound)]() mutable {
 		try {
 			return bound();
 		} catch (const std::exception &e) {
@@ -106,10 +107,8 @@ auto ThreadPool::schedule(clock::time_point time, F &&f, Args &&...args) noexcep
 			throw;
 		}
 	});
-	std::future<R> result = task->get_future();
-
-	mTasks.push({time, [task = std::move(task)]() { return (*task)(); }});
-	mTasksCondition.notify_one();
+	std::future<R> result = task.get_future();
+	push(time, std::move(task));
 	return result;
 }
 

@@ -11,6 +11,7 @@
 #include "dtlstransport.hpp"
 #include "icetransport.hpp"
 #include "internals.hpp"
+#include "messagepool.hpp"
 #include "pollservice.hpp"
 #include "sctptransport.hpp"
 #include "threadpool.hpp"
@@ -112,10 +113,21 @@ void Init::setSctpSettings(SctpSettings s) {
 	mCurrentSctpSettings = std::move(s); // store for next init
 }
 
-void Init::doInit() try {
+void Init::setAllocators(Allocators allocators) {
+	if (!allocators.mallocFunc != !allocators.freeFunc)
+		throw std::invalid_argument("Allocators must be both set or both null");
+
+	std::lock_guard lock(mMutex);
+	if (mInitialized)
+		throw std::runtime_error("Allocators can't be replaced while the library is initialized");
+
+	impl::setAllocators(allocators);
+}
+
+void Init::doInit() {
 	// mMutex needs to be locked
 
-	if (std::exchange(mInitialized, true))
+	if (mInitialized)
 		return;
 
 	PLOG_DEBUG << "Global initialization";
@@ -126,6 +138,26 @@ void Init::doInit() try {
 		throw std::runtime_error("WSAStartup failed, error=" + std::to_string(WSAGetLastError()));
 #endif
 
+	try {
+		startServices();
+		mInitialized = true;
+	} catch (...) {
+		PLOG_ERROR << "Global initialization failed, resetting";
+		ThreadPool::Instance().join();
+		ThreadPool::Instance().clear();
+#if RTC_ENABLE_WEBSOCKET
+		PollService::Instance().join();
+#endif
+		SctpTransport::Cleanup();
+		MessagePool::Instance().stop();
+#ifdef _WIN32
+		WSACleanup();
+#endif
+		throw;
+	}
+}
+
+void Init::startServices() {
 	unsigned int count = mThreadPoolSize > 0 ? mThreadPoolSize : std::thread::hardware_concurrency();
 	count = std::max(count, MIN_THREADPOOL_SIZE);
 	PLOG_DEBUG << "Spawning " << count << " threads";
@@ -143,6 +175,7 @@ void Init::doInit() try {
 	openssl::init();
 #endif
 
+	MessagePool::Instance().start();
 	SctpTransport::Init();
 	SctpTransport::SetSettings(mCurrentSctpSettings);
 	DtlsTransport::Init();
@@ -153,12 +186,6 @@ void Init::doInit() try {
 	DtlsSrtpTransport::Init();
 #endif
 	IceTransport::Init();
-} catch (...) {
-	PLOG_ERROR << "Global initialization failed, resetting";
-	ThreadPool::Instance().join();
-	ThreadPool::Instance().clear();
-	mInitialized = false;
-	throw;
 }
 
 void Init::doCleanup() {
@@ -186,6 +213,7 @@ void Init::doCleanup() {
 	DtlsSrtpTransport::Cleanup();
 #endif
 	IceTransport::Cleanup();
+	MessagePool::Instance().stop();
 
 #ifdef _WIN32
 	WSACleanup();

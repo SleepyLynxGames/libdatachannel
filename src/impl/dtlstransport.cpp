@@ -10,6 +10,7 @@
 #include "dtlssrtptransport.hpp"
 #include "icetransport.hpp"
 #include "internals.hpp"
+#include "messagepool.hpp"
 #include "threadpool.hpp"
 
 #include <algorithm>
@@ -35,7 +36,7 @@ void DtlsTransport::enqueueRecv() {
 
 	++mPendingRecvCount;
 
-	ThreadPool::Instance().enqueue([weak_this = weak_from_this()]() {
+	ThreadPool::Instance().post([weak_this = weak_from_this()]() {
 		if (auto locked = weak_this.lock())
 			locked->doRecv();
 	});
@@ -266,7 +267,7 @@ void DtlsTransport::doRecv() {
 						break;
 					}
 					auto *b = reinterpret_cast<byte *>(buffer);
-					recv(make_message(b, b + ret));
+					recv(make_pooled_message(b, size_t(ret)));
 				}
 			}
 		}
@@ -324,7 +325,7 @@ ssize_t DtlsTransport::WriteCallback(gnutls_transport_ptr_t ptr, const void *dat
 	try {
 		if (len > 0) {
 			auto b = reinterpret_cast<const byte *>(data);
-			t->outgoing(make_message(b, b + len));
+			t->outgoing(make_pooled_message(b, len));
 		}
 		return ssize_t(len);
 
@@ -596,7 +597,7 @@ void DtlsTransport::doRecv() {
 						break;
 					}
 					auto *b = reinterpret_cast<byte *>(buffer);
-					recv(make_message(b, b + ret));
+					recv(make_pooled_message(b, size_t(ret)));
 				}
 			}
 		}
@@ -646,7 +647,7 @@ int DtlsTransport::WriteCallback(void *ctx, const unsigned char *buf, size_t len
 	try {
 		if (len > 0) {
 			auto b = reinterpret_cast<const byte *>(buf);
-			t->outgoing(make_message(b, b + len));
+			t->outgoing(make_pooled_message(b, len));
 		}
 		return int(len);
 
@@ -1008,7 +1009,7 @@ void DtlsTransport::doRecv() {
 				}
 
 				if (openssl::check_error(err))
-					recv(make_message(buffer, buffer + ret));
+					recv(make_pooled_message(buffer, size_t(ret)));
 			}
 		}
 
@@ -1103,7 +1104,7 @@ int DtlsTransport::BioMethodWrite(BIO *bio, const char *in, int inl) {
 	if (!transport)
 		return -1;
 	auto b = reinterpret_cast<const byte *>(in);
-	transport->outgoing(make_message(b, b + inl));
+	transport->outgoing(make_pooled_message(b, size_t(inl)));
 	return inl; // can't fail
 }
 

@@ -27,6 +27,7 @@ public:
 	virtual void close() = 0;
 	virtual bool send(message_variant data) = 0; // returns false if buffered
 	virtual bool send(const byte *data, size_t size) = 0;
+	virtual bool sendString(const char *data, size_t size);
 
 	virtual bool isOpen() const = 0;
 	virtual bool isClosed() const = 0;
@@ -40,6 +41,11 @@ public:
 	void onMessage(std::function<void(message_variant data)> callback);
 	void onMessage(std::function<void(binary data)> binaryCallback,
 	               std::function<void(string data)> stringCallback);
+
+	// Like onMessage(), but passes the received bytes in place instead of copying small messages. They
+	// are only valid until the callback returns. Strings are null-terminated.
+	void onMessageData(std::function<void(const byte *data, size_t size)> binaryCallback,
+	                   std::function<void(const char *data, size_t size)> stringCallback);
 
 	void onBufferedAmountLow(std::function<void()> callback);
 	void setBufferedAmountLowThreshold(size_t amount);

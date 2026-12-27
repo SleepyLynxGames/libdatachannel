@@ -15,7 +15,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
-#include <queue>
+#include <utility>
+#include <vector>
 
 namespace rtc::impl {
 
@@ -40,9 +41,16 @@ public:
 	optional<T> exchange(T element);
 
 private:
+	void append(T element);
+
+	// A larger ring is freed when the queue gets empty
+	static constexpr size_t MaxKeptCapacity = 1024;
+
 	const size_t mLimit;
 	size_t mAmount;
-	std::queue<T> mQueue;
+	std::vector<T> mRing; // keeps its capacity, so passing elements doesn't allocate
+	size_t mFront = 0;    // index of the first element
+	size_t mSize = 0;
 	std::condition_variable mPushCondition;
 	amount_function mAmountFunction;
 	bool mStopping = false;
@@ -65,22 +73,22 @@ template <typename T> void Queue<T>::stop() {
 
 template <typename T> bool Queue<T>::running() const {
 	std::lock_guard lock(mMutex);
-	return !mQueue.empty() || !mStopping;
+	return mSize > 0 || !mStopping;
 }
 
 template <typename T> bool Queue<T>::empty() const {
 	std::lock_guard lock(mMutex);
-	return mQueue.empty();
+	return mSize == 0;
 }
 
 template <typename T> bool Queue<T>::full() const {
 	std::lock_guard lock(mMutex);
-	return mLimit > 0 && mQueue.size() >= mLimit;
+	return mLimit > 0 && mSize >= mLimit;
 }
 
 template <typename T> size_t Queue<T>::size() const {
 	std::lock_guard lock(mMutex);
-	return mQueue.size();
+	return mSize;
 }
 
 template <typename T> size_t Queue<T>::amount() const {
@@ -90,48 +98,67 @@ template <typename T> size_t Queue<T>::amount() const {
 
 template <typename T> void Queue<T>::push(T element) {
 	std::unique_lock lock(mMutex);
-	mPushCondition.wait(lock, [this]() { return mLimit == 0 || mQueue.size() < mLimit || mStopping; });
+	mPushCondition.wait(lock, [this]() { return mLimit == 0 || mSize < mLimit || mStopping; });
 	if (mStopping)
 		return;
 
-	mAmount += mAmountFunction(element);
-	mQueue.emplace(std::move(element));
+	append(std::move(element));
 }
 
 template <typename T> bool Queue<T>::tryPush(T element) {
 	std::unique_lock lock(mMutex);
-	if ((mLimit > 0 && mQueue.size() >= mLimit) || mStopping)
+	if ((mLimit > 0 && mSize >= mLimit) || mStopping)
 		return false;
 
-	mAmount += mAmountFunction(element);
-	mQueue.emplace(std::move(element));
+	append(std::move(element));
 	return true;
 }
 
 template <typename T> optional<T> Queue<T>::pop() {
 	std::unique_lock lock(mMutex);
-	if (mQueue.empty())
+	if (mSize == 0)
 		return nullopt;
 
-	mAmount -= mAmountFunction(mQueue.front());
-	optional<T> element{std::move(mQueue.front())};
-	mQueue.pop();
+	auto &front = mRing[mFront];
+	mAmount -= mAmountFunction(front);
+	optional<T> element{std::exchange(front, T())};
+	mFront = (mFront + 1) % mRing.size();
+	if (--mSize == 0 && mRing.size() > MaxKeptCapacity) {
+		mRing = std::vector<T>();
+		mFront = 0;
+	}
 	mPushCondition.notify_one();
 	return element;
 }
 
 template <typename T> optional<T> Queue<T>::peek() {
 	std::unique_lock lock(mMutex);
-	return !mQueue.empty() ? std::make_optional(mQueue.front()) : nullopt;
+	return mSize > 0 ? std::make_optional(mRing[mFront]) : nullopt;
 }
 
 template <typename T> optional<T> Queue<T>::exchange(T element) {
 	std::unique_lock lock(mMutex);
-	if (mQueue.empty())
+	if (mSize == 0)
 		return nullopt;
 
-	std::swap(mQueue.front(), element);
+	std::swap(mRing[mFront], element);
 	return std::make_optional(std::move(element));
+}
+
+template <typename T> void Queue<T>::append(T element) {
+	// Requires mMutex to be locked
+	if (mSize == mRing.size()) {
+		std::vector<T> ring(mSize > 0 ? mSize * 2 : 4);
+		for (size_t i = 0; i < mSize; ++i)
+			ring[i] = std::move(mRing[(mFront + i) % mSize]);
+
+		mRing = std::move(ring);
+		mFront = 0;
+	}
+
+	mAmount += mAmountFunction(element);
+	mRing[(mFront + mSize) % mRing.size()] = std::move(element);
+	++mSize;
 }
 
 } // namespace rtc::impl

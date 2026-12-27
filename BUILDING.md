@@ -21,9 +21,11 @@ The CMake library targets `libdatachannel` and `libdatachannel-static` respectiv
 
 Options `USE_GNUTLS` and `USE_MBEDTLS` allow to switch the cryptographic backend to GnuTLS and Mbed TLS respectively, otherwise OpenSSL is selected by default. The option `USE_NICE` allows to switch between libjuice as submodule (default) and libnice as system library.
 
-The option `PREFER_SYSTEM_LIB` allows to link against the system library rather than building all the submodule. Options `USE_SYSTEM_SRTP`, `USE_SYSTEM_JUICE`, `USE_SYSTEM_USRSCTP`, `USE_SYSTEM_PLOG` and `USE_SYSTEM_JSON` allow to do the same but per submodule, for libsrtp, libjuice, libusrsctp, Plog and Nlohmann JSON respectively.
+The option `PREFER_SYSTEM_LIB` allows to link against the system library rather than building all the submodule. Options `USE_SYSTEM_SRTP`, `USE_SYSTEM_JUICE`, `USE_SYSTEM_USRSCTP`, `USE_SYSTEM_PLOG` and `USE_SYSTEM_JSON` allow to do the same but per submodule, for libsrtp, libjuice, libusrsctp, Plog and Nlohmann JSON respectively. A system libusrsctp must have `usrsctp_set_allocators()`, which is only in [our fork](https://github.com/SleepyLynxGames/usrsctp).
 
 If you only need Data Channels, the option `NO_MEDIA` allows to make the library lighter by removing media support. Similarly, `NO_WEBSOCKET` removes WebSocket support.
+
+The option `REPLACE_OPERATOR_NEW` makes `rtcSetAllocators()` also apply to the C++ allocations of the library, by replacing the global `operator new` and `operator delete`. This affects the C++ allocations of the whole program. On Windows, it requires the static library, so set `BUILD_SHARED_LIBS=OFF`. Leave it disabled if the program replaces these operators itself.
 
 For the sake of performance, the library should be compiled in `Release` mode if you don't plan to debug it.
 

@@ -8,8 +8,14 @@
 
 #include "channel.hpp"
 #include "internals.hpp"
+#include "messagepool.hpp"
 
 namespace rtc::impl {
+
+optional<message_variant> Channel::receive() {
+	auto next = pop();
+	return next ? std::make_optional(take_variant(std::move(*next))) : nullopt;
+}
 
 void Channel::triggerOpen() {
 	mOpenTriggered = true;
@@ -67,7 +73,7 @@ void Channel::flushPendingMessages() {
 
 	std::lock_guard lock(mFlushMutex);
 	while (messageCallback) {
-		auto next = receive();
+		auto next = pop();
 		if (!next)
 			break;
 
