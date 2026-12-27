@@ -54,7 +54,9 @@ static atomic<size_t> usedBytes = 0;
 // Precedes each block, and keeps its alignment
 static const size_t HeaderSize = 16;
 
-#if !RTC_REPLACE_OPERATOR_NEW
+// A DLL has its own operators, so replacing them here would not count its allocations, and objects
+// which one side allocates and the other frees would corrupt the heap
+#if !RTC_REPLACE_OPERATOR_NEW && (!defined(_WIN32) || defined(RTC_STATIC))
 
 void *operator new(size_t size) {
 	void *memory = malloc(size + HeaderSize);
