@@ -1614,7 +1614,7 @@ Memory is always freed with the function that matches the one it was allocated w
 
 The functions are used for:
 
-- usrsctp, if its version has `usrsctp_set_allocators()`. Otherwise, a warning is logged.
+- usrsctp.
 - the library itself, if it was built with the CMake option `REPLACE_OPERATOR_NEW`. Otherwise it uses `operator new`, which a C++ application can replace instead.
 
 They are not used for libjuice, libsrtp, libnice, or the TLS library, some of which have similar settings of their own.

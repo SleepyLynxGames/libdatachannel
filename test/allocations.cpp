@@ -12,7 +12,7 @@
  *
  * Allocations are counted by replacing operator new for the test program. That leaves out the C
  * libraries below, like usrsctp, which call malloc(). If the library replaces operator new itself,
- * they are counted with rtcSetAllocators(), which also covers usrsctp if its version supports it.
+ * they are counted with rtcSetAllocators(), which also covers usrsctp.
  */
 
 #include "rtc/rtc.h"
@@ -440,9 +440,7 @@ TestResult test_capi_allocators() {
 					link.wait();
 				}
 				cout << "Allocations with the replaced functions: " << mallocCount - before << endl;
-#if RTC_REPLACE_OPERATOR_NEW
 				check(mallocCount > before, "The replaced functions are not used");
-#endif
 			}
 			// Global objects stay allocated, and the cleanup thread may still be freeing its last blocks,
 			// so the count varies slightly. A leak would add at least one block per round.

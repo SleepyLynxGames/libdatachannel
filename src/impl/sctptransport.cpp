@@ -61,22 +61,6 @@ using utils::to_uint32;
 static LogCounter COUNTER_UNKNOWN_PPID(plog::warning,
                                        "Number of SCTP packets received with an unknown PPID");
 
-// Passes the functions to usrsctp if its version has usrsctp_set_allocators(). The call depends on
-// the template parameters, so the first overload is ignored if the function is not declared.
-template <typename Malloc, typename Free>
-static auto setUsrsctpAllocators(Malloc mallocFunc, Free freeFunc, int)
-    -> decltype(usrsctp_set_allocators(mallocFunc, freeFunc)) {
-	return usrsctp_set_allocators(mallocFunc, freeFunc);
-}
-
-template <typename Malloc, typename Free>
-static int setUsrsctpAllocators(Malloc mallocFunc, Free, long) {
-	if (mallocFunc) {
-		PLOG_WARNING << "This version of usrsctp doesn't support replacing its allocator";
-	}
-	return 0;
-}
-
 // Appends to a message received in parts, up to the maximum size
 static void appendPart(binary &message, const binary &part, size_t maxSize) {
 	message.insert(message.end(), part.begin(), part.end());
@@ -111,7 +95,7 @@ SctpTransport::InstancesSet* SctpTransport::Instances = nullptr;
 
 void SctpTransport::Init() {
 	const auto [mallocFunc, freeFunc] = getAllocators();
-	if (setUsrsctpAllocators(mallocFunc, freeFunc, 0))
+	if (usrsctp_set_allocators(mallocFunc, freeFunc))
 		throw std::runtime_error("Could not set the allocator of usrsctp, errno=" +
 		                         std::to_string(errno));
 
