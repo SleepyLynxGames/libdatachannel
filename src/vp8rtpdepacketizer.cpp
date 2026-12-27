@@ -55,6 +55,7 @@ message_ptr VP8RtpDepacketizer::reassemble(message_buffer &buffer) {
 	const uint8_t X = 0b10000000;
 	//const uint8_t N = 0b00100000;
 	const uint8_t S = 0b00010000;
+	const uint8_t PID = 0b00000111;
 
 	// Extension byte
 	const uint8_t I = 0b10000000;
@@ -132,6 +133,11 @@ message_ptr VP8RtpDepacketizer::reassemble(message_buffer &buffer) {
 
 		payloadData += descriptorSize;
 		payloadSize -= descriptorSize;
+
+		// A frame starts with the first packet of partition 0. If it is lost, later partitions can't
+		// be decoded.
+		if (!startSeen && !((firstByte & S) && (firstByte & PID) == 0))
+			return nullptr;
 
 		if (firstByte & S || rtpHeader->marker()) {
 			if (startSeen) {

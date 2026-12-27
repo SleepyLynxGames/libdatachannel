@@ -631,6 +631,48 @@ string checkH265NalUnitTypes() {
 	return errors.str();
 }
 
+// A frame whose first packets were lost must be dropped, even if the buffer still holds the start of
+// a later VP8 partition or VP9 layer frame
+string checkLostFrameStart(Codec codec) {
+	vector<binary> descriptors; // of the packets of one frame, each followed by one payload byte
+	if (codec == Codec::VP8) {
+		// S bit and partition index: partition 0 in two packets, then partition 1 in two
+		descriptors = {{byte(0x10)}, {byte(0x00)}, {byte(0x11)}, {byte(0x01)}};
+	} else {
+		// L and B or E bits, then SID and D, then TL0PICIDX: a layer frame in two packets, then one
+		// that depends on it in two
+		descriptors = {{byte(0x28), byte(0x00), byte(0)},
+		               {byte(0x24), byte(0x00), byte(0)},
+		               {byte(0x28), byte(0x03), byte(0)},
+		               {byte(0x24), byte(0x03), byte(0)}};
+	}
+
+	ostringstream errors;
+	for (size_t lost = 0; lost < descriptors.size(); ++lost) {
+		message_vector stream;
+		binary expected;
+		for (size_t i = 0; i < descriptors.size(); ++i) {
+			binary payload = descriptors[i];
+			payload.push_back(byte(i + 1));
+			expected.push_back(byte(i + 1));
+			if (i < lost)
+				continue;
+
+			auto packet = makeRtpPacket(uint16_t(1000 + i), 3000, payload);
+			setMarker(packet, i + 1 == descriptors.size());
+			stream.push_back(packet);
+		}
+
+		auto received = depacketize(codec, stream, errors);
+		if (lost > 0 && !received.empty())
+			errors << "frame delivered without its first " << lost << " packets; ";
+		else if (lost == 0 && (received.size() != 1 ||
+		                       binary(received[0]->begin(), received[0]->end()) != expected))
+			errors << "frame of several partitions or layers not delivered intact; ";
+	}
+	return errors.str();
+}
+
 TestResult test_depacketizer_malformed(Codec codec) {
 	try {
 		string failures;
@@ -638,6 +680,11 @@ TestResult test_depacketizer_malformed(Codec codec) {
 			string errors = runMalformed(codec, malform);
 			if (!errors.empty())
 				failures += string(name) + ": " + errors + "\n";
+		}
+		if (codec == Codec::VP8 || codec == Codec::VP9) {
+			string errors = checkLostFrameStart(codec);
+			if (!errors.empty())
+				failures += "lost frame start: " + errors + "\n";
 		}
 		if (codec == Codec::AV1) {
 			string errors = checkAv1PaddedLeb128();
