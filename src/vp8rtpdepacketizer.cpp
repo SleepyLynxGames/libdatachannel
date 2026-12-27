@@ -55,6 +55,7 @@ message_ptr VP8RtpDepacketizer::reassemble(message_buffer &buffer) {
 	const uint8_t X = 0b10000000;
 	//const uint8_t N = 0b00100000;
 	const uint8_t S = 0b00010000;
+	const uint8_t PID = 0b00000111;
 
 	// Extension byte
 	const uint8_t I = 0b10000000;
@@ -72,23 +73,12 @@ message_ptr VP8RtpDepacketizer::reassemble(message_buffer &buffer) {
 	auto firstRtpHeader = reinterpret_cast<const RtpHeader *>(first->data());
 	uint8_t payloadType = firstRtpHeader->payloadType();
 	uint32_t timestamp = firstRtpHeader->timestamp();
-	uint16_t nextSeqNumber = firstRtpHeader->seqNumber();
 
 	binary frame;
 	std::vector<std::pair<const std::byte*, size_t>> payloads;
-	bool continuousSequence = false;
+	bool startSeen = false;
 	for (const auto &packet : buffer) {
 		auto rtpHeader = reinterpret_cast<const rtc::RtpHeader *>(packet->data());
-		if (rtpHeader->seqNumber() < nextSeqNumber) {
-			// Skip
-			continue;
-		}
-		if (rtpHeader->seqNumber() > nextSeqNumber) {
-			// Missing packet(s)
-			continuousSequence = false;
-		}
-		nextSeqNumber = rtpHeader->seqNumber() + 1;
-
 		auto rtpHeaderSize = rtpHeader->getSize() + rtpHeader->getExtensionHeaderSize(packet->size());
 		auto paddingSize = 0;
 		if (rtpHeader->padding())
@@ -144,9 +134,14 @@ message_ptr VP8RtpDepacketizer::reassemble(message_buffer &buffer) {
 		payloadData += descriptorSize;
 		payloadSize -= descriptorSize;
 
+		// A frame starts with the first packet of partition 0. If it is lost, later partitions can't
+		// be decoded.
+		if (!startSeen && !((firstByte & S) && (firstByte & PID) == 0))
+			return nullptr;
+
 		if (firstByte & S || rtpHeader->marker()) {
-			if (continuousSequence) {
-				// Sequence is continuous, append to frame
+			if (startSeen) {
+				// Append the payloads collected since the previous boundary
 				for (auto [data, size] : payloads)
 					frame.insert(frame.end(), data, data + size);
 
@@ -159,7 +154,8 @@ message_ptr VP8RtpDepacketizer::reassemble(message_buffer &buffer) {
 				frame.insert(frame.end(), payloadData, payloadData + payloadSize);
 			}
 			payloads.clear();
-			continuousSequence = true;
+			if (firstByte & S)
+				startSeen = true;
 		}
 
 		if (!rtpHeader->marker())

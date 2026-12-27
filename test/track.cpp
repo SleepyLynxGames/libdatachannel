@@ -141,10 +141,12 @@ TestResult test_track() {
 	//       track to be dropped (so its SSRCs won't be on the description next time)
 	t1 = pc1.addTrack(media2);
 
+	// Reset t2 before negotiating, as the new track may arrive immediately
+	std::atomic_store(&t2, shared_ptr<Track>());
+
 	pc1.setLocalDescription();
 
 	attempts = 10;
-	t2.reset();
 	while ((!(at2 = std::atomic_load(&t2)) || !at2->isOpen() || !t1->isOpen()) && attempts--)
 		this_thread::sleep_for(1s);
 

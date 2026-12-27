@@ -59,6 +59,7 @@ message_ptr VP9RtpDepacketizer::reassemble(message_buffer &buffer) {
 	 * E: End of a frame
 	 * V: Scalability Structure (SS) data present
 	 * Z: Not a reference frame for upper spatial layers
+	 * D: Depends on the layer frame of the next lower spatial layer
 	 * M: PictureID is 15 bits (extended)
 	 */
 
@@ -74,6 +75,9 @@ message_ptr VP9RtpDepacketizer::reassemble(message_buffer &buffer) {
 	// PictureID byte
 	const uint8_t bitM = 0b10000000;
 
+	// Layer indices byte
+	const uint8_t bitD = 0b00000001;
+
 	// Reference index byte
 	const uint8_t bitN = 0b00000001;
 
@@ -87,23 +91,12 @@ message_ptr VP9RtpDepacketizer::reassemble(message_buffer &buffer) {
 	auto firstRtpHeader = reinterpret_cast<const RtpHeader *>(first->data());
 	uint8_t payloadType = firstRtpHeader->payloadType();
 	uint32_t timestamp = firstRtpHeader->timestamp();
-	uint16_t nextSeqNumber = firstRtpHeader->seqNumber();
 
 	binary frame;
 	std::vector<std::pair<const std::byte *, size_t>> payloads;
-	bool continuousSequence = false;
+	bool startSeen = false;
 	for (const auto &packet : buffer) {
 		auto rtpHeader = reinterpret_cast<const rtc::RtpHeader *>(packet->data());
-		if (rtpHeader->seqNumber() < nextSeqNumber) {
-			// Skip
-			continue;
-		}
-		if (rtpHeader->seqNumber() > nextSeqNumber) {
-			// Missing packet(s)
-			continuousSequence = false;
-		}
-		nextSeqNumber = rtpHeader->seqNumber() + 1;
-
 		auto rtpHeaderSize = rtpHeader->getSize() + rtpHeader->getExtensionHeaderSize(packet->size());
 		auto paddingSize = 0;
 		if (rtpHeader->padding())
@@ -136,9 +129,12 @@ message_ptr VP9RtpDepacketizer::reassemble(message_buffer &buffer) {
 		}
 
 		// Layer indices (conditional: L=1)
+		bool dependsOnLowerLayer = false;
 		if (firstByte & bitL) {
 			if (payloadSize < descriptorSize + 1)
 				continue;
+			dependsOnLowerLayer =
+			    (std::to_integer<uint8_t>(payloadData[descriptorSize]) & bitD) != 0;
 			descriptorSize++; // TID | U | SID | D
 
 			// TL0PICIDX present only in non-flexible mode (F=0)
@@ -213,9 +209,14 @@ message_ptr VP9RtpDepacketizer::reassemble(message_buffer &buffer) {
 		payloadData += descriptorSize;
 		payloadSize -= descriptorSize;
 
+		// The first packet must start a layer frame that doesn't depend on a lower one of the same
+		// picture. Otherwise, the start of the picture is lost.
+		if (!startSeen && (!(firstByte & bitB) || dependsOnLowerLayer))
+			return nullptr;
+
 		// Frame reassembly using B (start of frame) and marker bit
 		if ((firstByte & bitB) || rtpHeader->marker()) {
-			if (continuousSequence) {
+			if (startSeen) {
 				for (auto [data, size] : payloads)
 					frame.insert(frame.end(), data, data + size);
 
@@ -227,7 +228,8 @@ message_ptr VP9RtpDepacketizer::reassemble(message_buffer &buffer) {
 				frame.insert(frame.end(), payloadData, payloadData + payloadSize);
 			}
 			payloads.clear();
-			continuousSequence = true;
+			if (firstByte & bitB)
+				startSeen = true;
 		}
 
 		if (!rtpHeader->marker())
