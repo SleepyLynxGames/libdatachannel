@@ -25,6 +25,8 @@ The option `PREFER_SYSTEM_LIB` allows to link against the system library rather 
 
 If you only need Data Channels, the option `NO_MEDIA` allows to make the library lighter by removing media support. Similarly, `NO_WEBSOCKET` removes WebSocket support.
 
+The option `REPLACE_OPERATOR_NEW` makes `rtcSetAllocators()` also apply to the C++ allocations of the library, by replacing the global `operator new` and `operator delete`. With the static library, and on platforms other than Windows with the shared one too, this affects the C++ allocations of the whole program. Leave it disabled if the program replaces these operators itself.
+
 For the sake of performance, the library should be compiled in `Release` mode if you don't plan to debug it.
 
 The CMake build exports the targets with namespace `LibDataChannel::LibDataChannel` and `LibDataChannel::LibDataChannelStatic` to link the library from another CMake project.

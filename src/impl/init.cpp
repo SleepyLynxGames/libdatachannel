@@ -11,6 +11,7 @@
 #include "dtlstransport.hpp"
 #include "icetransport.hpp"
 #include "internals.hpp"
+#include "messagepool.hpp"
 #include "pollservice.hpp"
 #include "sctptransport.hpp"
 #include "threadpool.hpp"
@@ -112,6 +113,17 @@ void Init::setSctpSettings(SctpSettings s) {
 	mCurrentSctpSettings = std::move(s); // store for next init
 }
 
+void Init::setAllocators(Allocators allocators) {
+	if (!allocators.mallocFunc != !allocators.freeFunc)
+		throw std::invalid_argument("Allocators must be both set or both null");
+
+	std::lock_guard lock(mMutex);
+	if (mInitialized)
+		throw std::runtime_error("Allocators can't be replaced while the library is initialized");
+
+	impl::setAllocators(allocators);
+}
+
 void Init::doInit() try {
 	// mMutex needs to be locked
 
@@ -143,6 +155,7 @@ void Init::doInit() try {
 	openssl::init();
 #endif
 
+	MessagePool::Instance().start();
 	SctpTransport::Init();
 	SctpTransport::SetSettings(mCurrentSctpSettings);
 	DtlsTransport::Init();
@@ -157,6 +170,7 @@ void Init::doInit() try {
 	PLOG_ERROR << "Global initialization failed, resetting";
 	ThreadPool::Instance().join();
 	ThreadPool::Instance().clear();
+	MessagePool::Instance().stop();
 	mInitialized = false;
 	throw;
 }
@@ -186,6 +200,7 @@ void Init::doCleanup() {
 	DtlsSrtpTransport::Cleanup();
 #endif
 	IceTransport::Cleanup();
+	MessagePool::Instance().stop();
 
 #ifdef _WIN32
 	WSACleanup();

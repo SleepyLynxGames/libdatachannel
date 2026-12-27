@@ -55,6 +55,9 @@ struct SctpSettings {
 
 RTC_CPP_EXPORT void SetSctpSettings(SctpSettings s);
 
+// Replace malloc() and free(), see rtcSetAllocators() in rtc.h. Throws if the library is initialized.
+RTC_CPP_EXPORT void SetAllocators(rtcMallocFunc mallocFunc, rtcFreeFunc freeFunc);
+
 // Optional global preload and cleanup
 RTC_CPP_EXPORT bool Preload();
 RTC_CPP_EXPORT std::shared_future<void> Cleanup();

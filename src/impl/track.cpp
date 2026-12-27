@@ -25,7 +25,7 @@ Track::Track(weak_ptr<PeerConnection> pc, Description::Media desc)
 
 	// Discard messages by default if track is send only
 	if (mMediaDescription.direction() == Description::Direction::SendOnly)
-		messageCallback = [](message_variant) {};
+		messageCallback = [](message_ptr) {};
 }
 
 Track::~Track() {
@@ -76,15 +76,7 @@ void Track::close() {
 	}
 }
 
-optional<message_variant> Track::receive() {
-	if (auto next = mRecvQueue.pop()) {
-		if ((*next)->type == Message::Control)
-			return to_variant(**next); // The same message may be forwarded into multiple Tracks
-		else
-			return to_variant(std::move(**next));
-	}
-	return nullopt;
-}
+optional<message_ptr> Track::pop() { return mRecvQueue.pop(); }
 
 optional<message_variant> Track::peek() {
 	if (auto next = mRecvQueue.peek()) {
@@ -252,10 +244,7 @@ void Track::flushPendingMessages() {
 			if (message->frameInfo && frameCallback) {
 				frameCallback(std::move(*message), std::move(*message->frameInfo));
 			} else if (!message->frameInfo && messageCallback) {
-				if (message->type == Message::Control)
-					messageCallback(to_variant(*message)); // The same message may be forwarded into multiple Tracks
-				else
-					messageCallback(to_variant(std::move(*message)));
+				messageCallback(std::move(message));
 			}
 		} catch (const std::exception &e) {
 			PLOG_WARNING << "Uncaught exception in callback: " << e.what();

@@ -35,7 +35,7 @@ public:
 	void incoming(message_ptr message);
 	bool outgoing(message_ptr message);
 
-	optional<message_variant> receive() override;
+	optional<message_ptr> pop() override;
 	optional<message_variant> peek() override;
 	size_t availableAmount() const override;
 	void flushPendingMessages() override;

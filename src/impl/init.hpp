@@ -9,6 +9,7 @@
 #ifndef RTC_IMPL_INIT_H
 #define RTC_IMPL_INIT_H
 
+#include "allocators.hpp"
 #include "common.hpp"
 #include "global.hpp" // for SctpSettings
 
@@ -35,6 +36,7 @@ public:
 
 	void setThreadPoolSize(unsigned int count);
 	void setSctpSettings(SctpSettings s);
+	void setAllocators(Allocators allocators);
 
 private:
 	Init();

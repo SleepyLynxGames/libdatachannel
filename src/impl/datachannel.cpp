@@ -114,10 +114,7 @@ void DataChannel::close() {
 
 void DataChannel::remoteClose() { close(); }
 
-optional<message_variant> DataChannel::receive() {
-	auto next = mRecvQueue.pop();
-	return next ? std::make_optional(to_variant(std::move(**next))) : nullopt;
-}
+optional<message_ptr> DataChannel::pop() { return mRecvQueue.pop(); }
 
 optional<message_variant> DataChannel::peek() {
 	auto next = mRecvQueue.peek();

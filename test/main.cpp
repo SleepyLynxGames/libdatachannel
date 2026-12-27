@@ -61,6 +61,8 @@ TestResult test_depacketizer_malformed_av1();
 TestResult test_depacketizer_malformed_h264();
 TestResult test_depacketizer_malformed_h265();
 TestResult test_depacketizer_malformed_opus();
+TestResult test_capi_allocators();
+TestResult test_capi_steady_traffic_allocations();
 TestResult test_capi_connectivity();
 TestResult test_capi_delete_during_close();
 TestResult test_capi_cleanup_with_live_peer();
@@ -157,6 +159,8 @@ static const vector<Test> tests = {
 #endif
     Test("Cleanup", test_cleanup),
     // C API tests
+    Test("C API allocators", test_capi_allocators),
+    Test("C API steady traffic allocations", test_capi_steady_traffic_allocations),
     Test("WebRTC C API cleanup with a live PeerConnection", test_capi_cleanup_with_live_peer),
     Test("WebRTC C API cleanup with an incoming DataChannel",
          test_capi_cleanup_with_incoming_channel),

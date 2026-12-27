@@ -12,6 +12,7 @@
 
 #include "impl/datachannel.hpp"
 #include "impl/internals.hpp"
+#include "impl/messagepool.hpp"
 #include "impl/peerconnection.hpp"
 
 #ifdef _WIN32
@@ -51,7 +52,12 @@ bool DataChannel::send(message_variant data) {
 }
 
 bool DataChannel::send(const byte *data, size_t size) {
-	return impl()->outgoing(std::make_shared<Message>(data, data + size, Message::Binary));
+	return impl()->outgoing(impl::make_pooled_message(data, size, Message::Binary));
+}
+
+bool DataChannel::sendString(const char *data, size_t size) {
+	return impl()->outgoing(impl::make_pooled_message(reinterpret_cast<const byte *>(data), size,
+	                                                  Message::String));
 }
 
 } // namespace rtc

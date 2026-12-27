@@ -9,6 +9,7 @@
 #include "icetransport.hpp"
 #include "configuration.hpp"
 #include "internals.hpp"
+#include "messagepool.hpp"
 #include "transport.hpp"
 #include "utils.hpp"
 
@@ -363,7 +364,7 @@ void IceTransport::RecvCallback(juice_agent_t *, const char *data, size_t size, 
 	try {
 		PLOG_VERBOSE << "Incoming size=" << size;
 		auto b = reinterpret_cast<const byte *>(data);
-		iceTransport->incoming(make_message(b, b + size));
+		iceTransport->incoming(make_pooled_message(b, size));
 	} catch (const std::exception &e) {
 		PLOG_WARNING << e.what();
 	}
@@ -941,7 +942,7 @@ void IceTransport::RecvCallback(NiceAgent * /*agent*/, guint /*streamId*/, guint
 	try {
 		PLOG_VERBOSE << "Incoming size=" << len;
 		auto b = reinterpret_cast<byte *>(buf);
-		iceTransport->incoming(make_message(b, b + len));
+		iceTransport->incoming(make_pooled_message(b, len));
 	} catch (const std::exception &e) {
 		PLOG_WARNING << e.what();
 	}

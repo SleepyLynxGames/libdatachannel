@@ -7,9 +7,11 @@
  */
 
 #include "sctptransport.hpp"
+#include "allocators.hpp"
 #include "dtlstransport.hpp"
 #include "internals.hpp"
 #include "logcounter.hpp"
+#include "messagepool.hpp"
 #include "utils.hpp"
 
 #include <algorithm>
@@ -59,6 +61,29 @@ using utils::to_uint32;
 static LogCounter COUNTER_UNKNOWN_PPID(plog::warning,
                                        "Number of SCTP packets received with an unknown PPID");
 
+// Passes the functions to usrsctp if its version has usrsctp_set_allocators(). The call depends on
+// the template parameters, so the first overload is ignored if the function is not declared.
+template <typename Malloc, typename Free>
+static auto setUsrsctpAllocators(Malloc mallocFunc, Free freeFunc, int)
+    -> decltype(usrsctp_set_allocators(mallocFunc, freeFunc)) {
+	return usrsctp_set_allocators(mallocFunc, freeFunc);
+}
+
+template <typename Malloc, typename Free>
+static int setUsrsctpAllocators(Malloc mallocFunc, Free, long) {
+	if (mallocFunc) {
+		PLOG_WARNING << "This version of usrsctp doesn't support replacing its allocator";
+	}
+	return 0;
+}
+
+// Appends to a message received in parts, up to the maximum size
+static void appendPart(binary &message, const binary &part, size_t maxSize) {
+	message.insert(message.end(), part.begin(), part.end());
+	if (message.size() > maxSize)
+		message.resize(maxSize);
+}
+
 class SctpTransport::InstancesSet {
 public:
 	void insert(SctpTransport *instance) {
@@ -85,6 +110,11 @@ private:
 SctpTransport::InstancesSet* SctpTransport::Instances = nullptr;
 
 void SctpTransport::Init() {
+	const auto [mallocFunc, freeFunc] = getAllocators();
+	if (setUsrsctpAllocators(mallocFunc, freeFunc, 0))
+		throw std::runtime_error("Could not set the allocator of usrsctp, errno=" +
+		                         std::to_string(errno));
+
 	usrsctp_init(0, SctpTransport::WriteCallback, SctpTransport::DebugCallback);
 	usrsctp_sysctl_set_sctp_pr_enable(1);  // Enable Partial Reliability Extension (RFC 3758)
 	usrsctp_sysctl_set_sctp_ecn_enable(0); // Disable Explicit Congestion Notification
@@ -482,7 +512,7 @@ void SctpTransport::doRecv() {
 	try {
 		while (state() != State::Disconnected && state() != State::Failed) {
 			const size_t bufferSize = 65536;
-			byte buffer[bufferSize];
+			alignas(union sctp_notification) byte buffer[bufferSize];
 			socklen_t fromlen = 0;
 			struct sctp_rcvinfo info = {};
 			socklen_t infolen = sizeof(info);
@@ -505,6 +535,13 @@ void SctpTransport::doRecv() {
 			// therefore partial notifications and messages need to be handled separately.
 			if (flags & MSG_NOTIFICATION) {
 				// SCTP event notification
+				if (flags & MSG_EOR && mPartialNotification.empty()) {
+					// Notification is complete already, process it in place
+					processNotification(reinterpret_cast<union sctp_notification *>(buffer),
+					                    size_t(len));
+					continue;
+				}
+
 				mPartialNotification.insert(mPartialNotification.end(), buffer, buffer + len);
 
 				if (flags & MSG_EOR) {
@@ -517,16 +554,24 @@ void SctpTransport::doRecv() {
 
 			} else {
 				// SCTP message
-				mPartialMessage.insert(mPartialMessage.end(), buffer, buffer + len);
-				if (mPartialMessage.size() > mMaxMessageSize) {
-					PLOG_WARNING << "SCTP message is too large, truncating it";
-					mPartialMessage.resize(mMaxMessageSize);
+				message_ptr message;
+				if (flags & MSG_EOR && mPartialMessage.empty()) {
+					// Message is complete already
+					message = make_pooled_message(buffer, size_t(len));
+				} else {
+					mPartialMessage.insert(mPartialMessage.end(), buffer, buffer + len);
+					if (flags & MSG_EOR)
+						message = make_message(std::exchange(mPartialMessage, binary()));
 				}
 
-				if (flags & MSG_EOR) {
+				auto &data = message ? *message : mPartialMessage;
+				if (data.size() > mMaxMessageSize) {
+					PLOG_WARNING << "SCTP message is too large, truncating it";
+					data.resize(mMaxMessageSize);
+				}
+
+				if (message) {
 					// Message is complete, process it
-					binary message;
-					mPartialMessage.swap(message);
 					if (infotype != SCTP_RECVV_RCVINFO)
 						throw std::runtime_error("Missing SCTP recv info");
 
@@ -768,7 +813,7 @@ int SctpTransport::handleWrite(byte *data, size_t len, uint8_t /*tos*/,
 		std::unique_lock lock(mWriteMutex);
 		PLOG_VERBOSE << "Handle write, len=" << len;
 
-		if (!outgoing(make_message(data, data + len)))
+		if (!outgoing(make_pooled_message(data, len)))
 			return -1;
 
 		mWritten = true;
@@ -782,8 +827,10 @@ int SctpTransport::handleWrite(byte *data, size_t len, uint8_t /*tos*/,
 	return 0; // success
 }
 
-void SctpTransport::processData(binary &&data, uint16_t sid, PayloadId ppid) {
-	PLOG_VERBOSE << "Process data, size=" << data.size();
+void SctpTransport::processData(message_ptr message, uint16_t sid, PayloadId ppid) {
+	PLOG_VERBOSE << "Process data, size=" << message->size();
+
+	message->stream = sid;
 
 	// RFC 8831: The usage of the PPIDs "WebRTC String Partial" and "WebRTC Binary Partial" is
 	// deprecated. They were used for a PPID-based fragmentation and reassembly of user messages
@@ -792,55 +839,44 @@ void SctpTransport::processData(binary &&data, uint16_t sid, PayloadId ppid) {
 	// We handle those PPIDs at reception for compatibility reasons but shall never send them.
 	switch (ppid) {
 	case PPID_CONTROL:
-		recv(make_message(std::move(data), Message::Control, sid));
+		message->type = Message::Control;
+		recv(std::move(message));
 		break;
 
 	case PPID_STRING_PARTIAL: // deprecated
-		mPartialStringData.insert(mPartialStringData.end(), data.begin(), data.end());
-		mPartialStringData.resize(mMaxMessageSize);
-		break;
-
-	case PPID_STRING:
-		if (mPartialStringData.empty()) {
-			mBytesReceived += data.size();
-			recv(make_message(std::move(data), Message::String, sid));
-		} else {
-			mPartialStringData.insert(mPartialStringData.end(), data.begin(), data.end());
-			mPartialStringData.resize(mMaxMessageSize);
-			mBytesReceived += mPartialStringData.size();
-			auto message = make_message(std::move(mPartialStringData), Message::String, sid);
-			mPartialStringData.clear();
-			recv(std::move(message));
-		}
+		appendPart(mPartialStringData, *message, mMaxMessageSize);
 		break;
 
 	case PPID_STRING_EMPTY:
-		recv(make_message(std::move(mPartialStringData), Message::String, sid));
-		mPartialStringData.clear();
+		message->clear(); // SCTP can't send empty messages, so it holds a placeholder
+		[[fallthrough]];
+
+	case PPID_STRING:
+		if (!mPartialStringData.empty()) {
+			appendPart(mPartialStringData, *message, mMaxMessageSize);
+			message = make_message(std::exchange(mPartialStringData, binary()), Message::String, sid);
+		}
+		message->type = Message::String;
+		mBytesReceived += message->size();
+		recv(std::move(message));
 		break;
 
 	case PPID_BINARY_PARTIAL: // deprecated
-		mPartialBinaryData.insert(mPartialBinaryData.end(), data.begin(), data.end());
-		mPartialBinaryData.resize(mMaxMessageSize);
-		break;
-
-	case PPID_BINARY:
-		if (mPartialBinaryData.empty()) {
-			mBytesReceived += data.size();
-			recv(make_message(std::move(data), Message::Binary, sid));
-		} else {
-			mPartialBinaryData.insert(mPartialBinaryData.end(), data.begin(), data.end());
-			mPartialBinaryData.resize(mMaxMessageSize);
-			mBytesReceived += mPartialBinaryData.size();
-			auto message = make_message(std::move(mPartialBinaryData), Message::Binary, sid);
-			mPartialBinaryData.clear();
-			recv(std::move(message));
-		}
+		appendPart(mPartialBinaryData, *message, mMaxMessageSize);
 		break;
 
 	case PPID_BINARY_EMPTY:
-		recv(make_message(std::move(mPartialBinaryData), Message::Binary, sid));
-		mPartialBinaryData.clear();
+		message->clear(); // SCTP can't send empty messages, so it holds a placeholder
+		[[fallthrough]];
+
+	case PPID_BINARY:
+		if (!mPartialBinaryData.empty()) {
+			appendPart(mPartialBinaryData, *message, mMaxMessageSize);
+			message = make_message(std::exchange(mPartialBinaryData, binary()), Message::Binary, sid);
+		}
+		message->type = Message::Binary;
+		mBytesReceived += message->size();
+		recv(std::move(message));
 		break;
 
 	default:

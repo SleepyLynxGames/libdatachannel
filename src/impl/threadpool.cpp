@@ -9,6 +9,8 @@
 #include "threadpool.hpp"
 #include "utils.hpp"
 
+#include <algorithm>
+
 namespace rtc::impl {
 
 ThreadPool &ThreadPool::Instance() {
@@ -50,8 +52,7 @@ void ThreadPool::join() {
 
 void ThreadPool::clear() {
 	std::unique_lock lock(mMutex);
-	while (!mTasks.empty())
-		mTasks.pop();
+	mTasks = std::vector<ScheduledTask>();
 }
 
 void ThreadPool::run() {
@@ -64,22 +65,38 @@ void ThreadPool::run() {
 
 bool ThreadPool::runOne() {
 	if (auto task = dequeue()) {
-		task();
+		try {
+			task();
+		} catch (const std::exception &e) {
+			PLOG_WARNING << e.what();
+		} catch (...) {
+			PLOG_WARNING << "Unknown exception in a task";
+		}
 		return true;
 	}
 	return false;
 }
 
-std::function<void()> ThreadPool::dequeue() {
+void ThreadPool::post(Task task) noexcept { push(clock::now(), std::move(task)); }
+
+void ThreadPool::push(clock::time_point time, Task task) {
+	std::unique_lock lock(mMutex);
+	mTasks.push_back({time, std::move(task)});
+	std::push_heap(mTasks.begin(), mTasks.end(), std::greater<>());
+	mTasksCondition.notify_one();
+}
+
+Task ThreadPool::dequeue() {
 	std::unique_lock lock(mMutex);
 	while (!mJoining) {
 		std::optional<clock::time_point> time;
 		if (!mTasks.empty()) {
-			time = mTasks.top().time;
+			time = mTasks.front().time;
 			if (*time <= clock::now()) {
-				auto func = std::move(mTasks.top().func);
-				mTasks.pop();
-				return func;
+				std::pop_heap(mTasks.begin(), mTasks.end(), std::greater<>());
+				auto task = std::move(mTasks.back().task);
+				mTasks.pop_back();
+				return task;
 			}
 		}
 
@@ -91,7 +108,7 @@ std::function<void()> ThreadPool::dequeue() {
 		else
 			mTasksCondition.wait(lock);
 	}
-	return nullptr;
+	return Task();
 }
 
 } // namespace rtc::impl

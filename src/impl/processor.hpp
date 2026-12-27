@@ -11,6 +11,7 @@
 
 #include "common.hpp"
 #include "queue.hpp"
+#include "task.hpp"
 #include "threadpool.hpp"
 
 #include <condition_variable>
@@ -39,7 +40,7 @@ public:
 private:
 	void schedule();
 
-	Queue<std::function<void()>> mTasks;
+	Queue<Task> mTasks;
 	bool mPending = false; // true iff a task is pending in the thread pool
 
 	mutable std::mutex mMutex;
@@ -59,12 +60,12 @@ template <class F, class... Args> void Processor::enqueue(F &&f, Args &&...args)
 	std::unique_lock lock(mMutex);
 	auto bound = std::bind(std::forward<F>(f), std::forward<Args>(args)...);
 	auto task = [this, bound = std::move(bound)]() mutable {
-		scope_guard guard(std::bind(&Processor::schedule, this)); // chain the next task
+		scope_guard guard([this]() { schedule(); }); // chain the next task
 		return bound();
 	};
 
 	if (!mPending) {
-		ThreadPool::Instance().enqueue(std::move(task));
+		ThreadPool::Instance().post(std::move(task));
 		mPending = true;
 	} else {
 		mTasks.push(std::move(task));
