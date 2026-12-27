@@ -2,14 +2,21 @@ name: Build without WebSocket
 on:
   push:
     branches:
-    - master
+    - main
   pull_request:
-    branches:
-    - master
+
+permissions:
+  contents: read
+
+# Cancel outdated runs of a pull request
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-nowebsocket:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
     - name: Checkout
       uses: actions/checkout@v6
