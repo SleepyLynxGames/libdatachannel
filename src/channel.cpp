@@ -79,6 +79,12 @@ optional<message_variant> Channel::receive() { return impl()->receive(); }
 
 optional<message_variant> Channel::peek() { return impl()->peek(); }
 
+bool Channel::receiveData(
+    const std::function<bool(const byte *data, size_t size)> &binaryCallback,
+    const std::function<bool(const char *data, size_t size)> &stringCallback) {
+	return impl()->receiveData(binaryCallback, stringCallback);
+}
+
 size_t Channel::availableAmount() const { return impl()->availableAmount(); }
 
 void Channel::onAvailable(std::function<void()> callback) { impl()->availableCallback = callback; }

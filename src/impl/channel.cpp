@@ -13,8 +13,34 @@
 namespace rtc::impl {
 
 optional<message_variant> Channel::receive() {
+	std::lock_guard lock(mFlushMutex);
 	auto next = pop();
 	return next ? std::make_optional(take_variant(std::move(*next))) : nullopt;
+}
+
+optional<message_variant> Channel::peek() {
+	std::lock_guard lock(mFlushMutex);
+	auto next = front();
+	return next ? std::make_optional(to_variant(**next)) : nullopt;
+}
+
+bool Channel::receiveData(
+    const std::function<bool(const byte *data, size_t size)> &binaryCallback,
+    const std::function<bool(const char *data, size_t size)> &stringCallback) {
+	std::lock_guard lock(mFlushMutex);
+	auto next = front();
+	if (!next)
+		return false;
+
+	const Message &message = **next;
+	const bool remove =
+	    message.type == Message::String
+	        ? stringCallback(reinterpret_cast<const char *>(message.data()), message.size())
+	        : binaryCallback(message.data(), message.size());
+	if (remove && front() == next) // the callback might have received the message itself
+		pop();
+
+	return true;
 }
 
 void Channel::triggerOpen() {

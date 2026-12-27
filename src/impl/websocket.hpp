@@ -42,7 +42,7 @@ struct WebSocket final : public Channel, public std::enable_shared_from_this<Web
 	void incoming(message_ptr message);
 
 	optional<message_ptr> pop() override;
-	optional<message_variant> peek() override;
+	optional<message_ptr> front() override;
 	size_t availableAmount() const override;
 
 	bool isOpen() const;

@@ -236,18 +236,6 @@ int copyAndReturn(string s, char *buffer, int size) {
 	return int(s.size() + 1);
 }
 
-int copyAndReturn(binary b, char *buffer, int size) {
-	if (!buffer)
-		return int(b.size());
-
-	if (size < int(b.size()))
-		return RTC_ERR_TOO_SMALL;
-
-	auto data = reinterpret_cast<const char *>(b.data());
-	std::copy(data, data + b.size(), buffer);
-	return int(b.size());
-}
-
 template <typename T> int copyAndReturn(std::vector<T> b, T *buffer, int size) {
 	if (!buffer)
 		return int(b.size());
@@ -971,46 +959,36 @@ int rtcReceiveMessage(int id, char *buffer, int *size) {
 		if (!size)
 			throw std::invalid_argument("Unexpected null pointer for size");
 
-		*size = std::abs(*size);
+		const int capacity = std::abs(*size);
+		int ret = RTC_ERR_SUCCESS;
 
-		auto message = channel->peek();
-		if (!message)
-			return RTC_ERR_NOT_AVAIL;
+		// Returns whether to remove the message
+		auto copy = [&](const void *data, size_t length, bool isString) {
+			const int required = int(length + (isString ? 1 : 0)); // with the terminator
+			*size = isString ? -required : required;
+			if (!buffer)
+				return false;
 
-		return std::visit( //
-		    overloaded{
-		        [&](binary b) {
-			        auto const originalSize = b.size();
-			        int ret = copyAndReturn(std::move(b), buffer, *size);
-			        if (ret >= 0) {
-				        *size = ret;
-				        if (buffer) {
-					        channel->receive(); // discard
-				        }
+			if (capacity < required) {
+				ret = RTC_ERR_TOO_SMALL;
+				return false;
+			}
+			if (length > 0)
+				std::memcpy(buffer, data, length);
+			if (isString)
+				buffer[length] = '\0';
 
-				        return RTC_ERR_SUCCESS;
-			        } else {
-				        *size = int(originalSize);
-				        return ret;
-			        }
-		        },
-		        [&](string s) {
-			        auto const originalSize = s.size();
-			        int ret = copyAndReturn(std::move(s), buffer, *size);
-			        if (ret >= 0) {
-				        *size = -ret;
-				        if (buffer) {
-					        channel->receive(); // discard
-				        }
+			return true;
+		};
 
-				        return RTC_ERR_SUCCESS;
-			        } else {
-				        *size = -int(originalSize + 1);
-				        return ret;
-			        }
-		        },
-		    },
-		    *message);
+		// Callbacks with a single reference are stored in std::function without allocating
+		if (!channel->receiveData(
+		        [&copy](const byte *data, size_t length) { return copy(data, length, false); },
+		        [&copy](const char *data, size_t length) { return copy(data, length, true); })) {
+			*size = capacity;
+			return int(RTC_ERR_NOT_AVAIL);
+		}
+		return ret;
 	});
 }
 

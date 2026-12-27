@@ -166,10 +166,7 @@ size_t WebSocket::maxMessageSize() const {
 
 optional<message_ptr> WebSocket::pop() { return mRecvQueue.pop(); }
 
-optional<message_variant> WebSocket::peek() {
-	auto next = mRecvQueue.peek();
-	return next ? std::make_optional(to_variant(**next)) : nullopt;
-}
+optional<message_ptr> WebSocket::front() { return mRecvQueue.peek(); }
 
 size_t WebSocket::availableAmount() const { return mRecvQueue.amount(); }
 

@@ -36,7 +36,7 @@ struct DataChannel : Channel, std::enable_shared_from_this<DataChannel> {
 	void incoming(message_ptr message);
 
 	optional<message_ptr> pop() override;
-	optional<message_variant> peek() override;
+	optional<message_ptr> front() override;
 	size_t availableAmount() const override;
 
 	optional<uint16_t> stream() const;

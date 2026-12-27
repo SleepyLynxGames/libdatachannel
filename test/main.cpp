@@ -28,6 +28,7 @@ TestResult test_remote_candidate_after_close();
 TestResult test_dtls_startup_after_remote_description();
 TestResult test_pem();
 TestResult test_negotiated();
+TestResult test_receive_data();
 TestResult test_reliability();
 TestResult test_simulcast_sdp_generation();
 TestResult test_simulcast_sdp_parsing();
@@ -65,6 +66,7 @@ TestResult test_init_after_failure();
 TestResult test_capi_allocators();
 TestResult test_capi_backlog_memory();
 TestResult test_capi_steady_traffic_allocations();
+TestResult test_capi_polling_allocations();
 TestResult test_capi_connectivity();
 TestResult test_capi_delete_during_close();
 TestResult test_capi_cleanup_with_live_peer();
@@ -118,6 +120,7 @@ static const vector<Test> tests = {
     // TODO: Temporarily disabled as the Open Relay TURN server is unreliable
     // Test("WebRTC TURN connectivity", test_turn_connectivity),
     Test("WebRTC negotiated DataChannel", test_negotiated),
+    Test("WebRTC DataChannel receiving in place", test_receive_data),
     Test("WebRTC reliability mode", test_reliability),
     Test("WebRTC simulcast SDP generation", test_simulcast_sdp_generation),
     Test("WebRTC simulcast SDP parsing", test_simulcast_sdp_parsing),
@@ -165,6 +168,7 @@ static const vector<Test> tests = {
     Test("C API allocators", test_capi_allocators),
     Test("C API backlog memory", test_capi_backlog_memory),
     Test("C API steady traffic allocations", test_capi_steady_traffic_allocations),
+    Test("C API polling allocations", test_capi_polling_allocations),
     Test("WebRTC C API cleanup with a live PeerConnection", test_capi_cleanup_with_live_peer),
     Test("WebRTC C API cleanup with an incoming DataChannel",
          test_capi_cleanup_with_incoming_channel),

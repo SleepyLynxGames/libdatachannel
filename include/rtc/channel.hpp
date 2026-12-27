@@ -55,7 +55,14 @@ public:
 	// Extended API
 	optional<message_variant> receive(); // only if onMessage unset
 	optional<message_variant> peek();    // only if onMessage unset
-	size_t availableAmount() const;      // total size available to receive
+
+	// Like receive(), but passes the received bytes in place instead of copying them. They are only
+	// valid until the callback returns, and strings are not null-terminated. The message is removed
+	// if the callback returns true, and kept otherwise. Returns false if there is no message.
+	bool receiveData(const std::function<bool(const byte *data, size_t size)> &binaryCallback,
+	                 const std::function<bool(const char *data, size_t size)> &stringCallback);
+
+	size_t availableAmount() const; // total size available to receive
 	void onAvailable(std::function<void()> callback);
 
 protected:
