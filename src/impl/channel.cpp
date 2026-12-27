@@ -37,7 +37,7 @@ bool Channel::receiveData(
 	    message.type == Message::String
 	        ? stringCallback(reinterpret_cast<const char *>(message.data()), message.size())
 	        : binaryCallback(message.data(), message.size());
-	if (remove)
+	if (remove && front() == next) // the callback might have received the message itself
 		pop();
 
 	return true;

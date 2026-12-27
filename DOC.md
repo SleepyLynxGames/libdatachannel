@@ -649,9 +649,9 @@ Arguments:
 
 - `id`: the channel identifier
 - `buffer`: a user-supplied buffer where to write the message data
-- `size`: a pointer to a user-supplied int which must be initialized to the size of `buffer`. On success, the function will write the size of the message to it before returning (positive size if binary, negative size including terminating 0 if string).
+- `size`: a pointer to a user-supplied int which must be initialized to the size of `buffer`. On success, or if `buffer` is too small, the function will write the size of the message to it before returning (positive size if binary, negative size including terminating 0 if string).
 
-Return value: `RTC_ERR_SUCCESS` or a negative error code (In particular, `RTC_ERR_NOT_AVAIL` is returned when there are no pending messages)
+Return value: `RTC_ERR_SUCCESS` or a negative error code (In particular, `RTC_ERR_NOT_AVAIL` is returned when there are no pending messages, and `RTC_ERR_TOO_SMALL` when `buffer` is too small, in which case the message is kept pending)
 
 If `buffer` is `NULL`, the message is not copied and kept pending but the size is still written to `size`.
 
